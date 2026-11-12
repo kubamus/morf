@@ -1,0 +1,44 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		7D1043473D55BFA90E8530D3 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/GhosttyFinderApp.swift"; sourceTree = "<group>"; };
+		1D06A0D76F000E6EDD18DE49 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppModel.swift"; sourceTree = "<group>"; };
+		8F3A07543988E4673DCAE5E5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/SettingsView.swift"; sourceTree = "<group>"; };
+		088E29B0AB0079560DEA5D3E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/OpenRequest.swift"; sourceTree = "<group>"; };
+		2275B051231141E520AB57D9 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FinderExtension/FinderSync.swift"; sourceTree = "<group>"; };
+		A66E62EB193C170635FDE1C0 = { isa = PBXBuildFile; fileRef = 7D1043473D55BFA90E8530D3; };
+		36A4C14B8816AB44F74A6BF5 = { isa = PBXBuildFile; fileRef = 1D06A0D76F000E6EDD18DE49; };
+		3E6095FAEFA062ED2A113B49 = { isa = PBXBuildFile; fileRef = 8F3A07543988E4673DCAE5E5; };
+		A4B51ECE7FB043F6C4C176D3 = { isa = PBXBuildFile; fileRef = 088E29B0AB0079560DEA5D3E; };
+		A814ED5BAEAAC4B86748BF42 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A66E62EB193C170635FDE1C0, 36A4C14B8816AB44F74A6BF5, 3E6095FAEFA062ED2A113B49, A4B51ECE7FB043F6C4C176D3,); runOnlyForDeploymentPostprocessing = 0; };
+		1BBDF819999888CAA53D7D66 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		5389473852AD5A6C3C994525 = { isa = PBXBuildFile; fileRef = 2275B051231141E520AB57D9; };
+		391EB59DFA1E544DE9D51ECF = { isa = PBXBuildFile; fileRef = 088E29B0AB0079560DEA5D3E; };
+		2345266BB0F94DE2A9F78AAF = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (5389473852AD5A6C3C994525, 391EB59DFA1E544DE9D51ECF,); runOnlyForDeploymentPostprocessing = 0; };
+		37789348F2FF2907B2C4A876 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		6351E899287421FC22BE9D9F = { isa = PBXFileReference; explicitFileType = wrapper.application; path = "Open in Ghostty.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D27E40AFBE047C04C14C1F7C = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = "GhosttyFinderExtension.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (6351E899287421FC22BE9D9F, D27E40AFBE047C04C14C1F7C,); name = Products; sourceTree = "<group>"; };
+		B28B7AF69320201D1CF206EB = { isa = PBXGroup; children = (7D1043473D55BFA90E8530D3, 1D06A0D76F000E6EDD18DE49, 8F3A07543988E4673DCAE5E5, 088E29B0AB0079560DEA5D3E, 2275B051231141E520AB57D9, FBDC4F23F93125BBEEAE800C,); sourceTree = "<group>"; };
+		53E5AD58597AD3A37BD24E0B = { isa = PBXBuildFile; fileRef = D27E40AFBE047C04C14C1F7C; settings = { ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
+		CFFF27C96089B93150F3553B = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (53E5AD58597AD3A37BD24E0B,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+		D799BAE6088A90139B415FCC = { isa = PBXContainerItemProxy; containerPortal = 98F54143AB4E86B28C3AFEE0; proxyType = 1; remoteGlobalIDString = F98961015A0AC393630F4EDA; remoteInfo = GhosttyFinderExtension; };
+		DE58E2B17C19600779694943 = { isa = PBXTargetDependency; target = F98961015A0AC393630F4EDA; targetProxy = D799BAE6088A90139B415FCC; };
+		89E1FD6268CC0F221A2BE178 = { isa = XCBuildConfiguration; buildSettings = { MACOSX_DEPLOYMENT_TARGET = "13.0"; SDKROOT = "macosx"; SWIFT_VERSION = "5.0"; CLANG_ENABLE_MODULES = "YES"; CODE_SIGN_STYLE = "Automatic"; ENABLE_HARDENED_RUNTIME = "YES"; SWIFT_STRICT_CONCURRENCY = "complete"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; }; name = Debug; };
+		E6DE6C99132752C914FEF632 = { isa = XCBuildConfiguration; buildSettings = { MACOSX_DEPLOYMENT_TARGET = "13.0"; SDKROOT = "macosx"; SWIFT_VERSION = "5.0"; CLANG_ENABLE_MODULES = "YES"; CODE_SIGN_STYLE = "Automatic"; ENABLE_HARDENED_RUNTIME = "YES"; SWIFT_STRICT_CONCURRENCY = "complete"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; }; name = Release; };
+		862894B703A6DEDF96A9DD6C = { isa = XCConfigurationList; buildConfigurations = (89E1FD6268CC0F221A2BE178, E6DE6C99132752C914FEF632,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		3A9446CE9A79CAA646054490 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_NAME = "Open in Ghostty"; PRODUCT_BUNDLE_IDENTIFIER = "com.musfixes.OpenInGhostty"; INFOPLIST_FILE = "Config/App-Info.plist"; GENERATE_INFOPLIST_FILE = "NO"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; COMBINE_HIDPI_IMAGES = "YES"; }; name = Debug; };
+		8818FD4C11583A342F6130C6 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_NAME = "Open in Ghostty"; PRODUCT_BUNDLE_IDENTIFIER = "com.musfixes.OpenInGhostty"; INFOPLIST_FILE = "Config/App-Info.plist"; GENERATE_INFOPLIST_FILE = "NO"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; COMBINE_HIDPI_IMAGES = "YES"; }; name = Release; };
+		807D99E5E7D7A556C935D6B6 = { isa = XCConfigurationList; buildConfigurations = (3A9446CE9A79CAA646054490, 8818FD4C11583A342F6130C6,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		72893883F3192A7AD4510527 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_NAME = "GhosttyFinderExtension"; PRODUCT_BUNDLE_IDENTIFIER = "com.musfixes.OpenInGhostty.FinderExtension"; INFOPLIST_FILE = "Config/Extension-Info.plist"; GENERATE_INFOPLIST_FILE = "NO"; CODE_SIGN_ENTITLEMENTS = "Config/Extension.entitlements"; APPLICATION_EXTENSION_API_ONLY = "YES"; SKIP_INSTALL = "YES"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks"; }; name = Debug; };
+		E960CA4A67986CF3C1F1522E = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_NAME = "GhosttyFinderExtension"; PRODUCT_BUNDLE_IDENTIFIER = "com.musfixes.OpenInGhostty.FinderExtension"; INFOPLIST_FILE = "Config/Extension-Info.plist"; GENERATE_INFOPLIST_FILE = "NO"; CODE_SIGN_ENTITLEMENTS = "Config/Extension.entitlements"; APPLICATION_EXTENSION_API_ONLY = "YES"; SKIP_INSTALL = "YES"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks"; }; name = Release; };
+		D4538378BA730E3526A25683 = { isa = XCConfigurationList; buildConfigurations = (72893883F3192A7AD4510527, E960CA4A67986CF3C1F1522E,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		86DD1CF45142E904CB2E99C2 = { isa = PBXNativeTarget; buildConfigurationList = 807D99E5E7D7A556C935D6B6; buildPhases = (A814ED5BAEAAC4B86748BF42, 1BBDF819999888CAA53D7D66, CFFF27C96089B93150F3553B,); buildRules = (); dependencies = (DE58E2B17C19600779694943,); name = "Open in Ghostty"; productName = "Open in Ghostty"; productReference = 6351E899287421FC22BE9D9F; productType = "com.apple.product-type.application"; };
+		F98961015A0AC393630F4EDA = { isa = PBXNativeTarget; buildConfigurationList = D4538378BA730E3526A25683; buildPhases = (2345266BB0F94DE2A9F78AAF, 37789348F2FF2907B2C4A876,); buildRules = (); dependencies = (); name = GhosttyFinderExtension; productName = GhosttyFinderExtension; productReference = D27E40AFBE047C04C14C1F7C; productType = "com.apple.product-type.app-extension"; };
+		98F54143AB4E86B28C3AFEE0 = { isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 1600; }; buildConfigurationList = 862894B703A6DEDF96A9DD6C; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = B28B7AF69320201D1CF206EB; productRefGroup = FBDC4F23F93125BBEEAE800C; projectDirPath = ""; projectRoot = ""; targets = (86DD1CF45142E904CB2E99C2, F98961015A0AC393630F4EDA,); };
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0;
+}

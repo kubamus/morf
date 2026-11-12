@@ -1,5 +1,62 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Open in Ghostty
 
-# musfixes
+A small SwiftUI menu bar app with a native Finder Sync extension. Requires **macOS 13+**, **Ghostty**, and **Xcode 15+** to build. No third-party dependencies.
 
-Created in [T3 Code](https://t3.codes).
+- Right-click empty space in a Finder folder → **Open in Ghostty** opens that folder.
+- Right-click a directory → opens that directory.
+- Right-click a file → opens its parent directory, without executing the file.
+- Select several items → opens each distinct containing directory once.
+- Starts at login by default after the first launch. No Dock icon, polling, network requests, or background shell processes.
+
+Ghostty receives native folder-open events and follows its `macos-dock-drop-behavior` setting (new window by default; new tab if configured). Works whether Ghostty is already running or closed. Mounted external disks and network volumes are included. Finder virtual views such as Recents, search results, and Trash may not offer the background action; select a real item instead.
+
+## Build and install
+
+```sh
+./scripts/install.sh
+```
+
+This builds a universal Apple Silicon/Intel app, installs it into `~/Applications`, and opens setup. Set `INSTALL_DIR=/Applications` if preferred. The script refuses to replace an existing installation.
+
+1. In the app, click **Enable Finder Extension…**, then enable **Open in Ghostty**. On current macOS versions this is in **System Settings → General → Login Items & Extensions → File Providers** (the ⓘ button). Some versions list it under **Finder Extensions**, including **Privacy & Security → Extensions → Finder Extensions** on older macOS releases.
+2. Leave **Launch at login** on. If macOS requests approval, use the app’s **Approve in Login Items…** button.
+3. Close setup. The terminal icon in the menu bar provides settings and Quit.
+
+The app must stay at its installed path for login registration and extension discovery. If Finder hasn’t refreshed the menu, close and reopen its window; logging out and back in also reloads extensions. macOS owns extension approval; installing the app does not bypass it.
+
+To build without installing:
+
+```sh
+./scripts/build.sh
+```
+
+Output: `build/Build/Products/Release/Open in Ghostty.app`. The script uses the first available code signing identity. Override with `SIGNING_IDENTITY="Apple Development: …"`. With no identity it creates an ad-hoc build, which macOS may refuse to load as a Finder extension. For reliable installation, use an Apple Development identity. Distribution to other Macs requires appropriate signing and notarization.
+
+You can also open `Open in Ghostty.xcodeproj`, select your signing team for both targets, and run the **Open in Ghostty** scheme. No project generator is required.
+
+## Verification
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+```
+
+Tests cover file-to-parent resolution, deduplication, root paths, missing paths, malformed requests, and names containing spaces, Unicode, URL punctuation, quotes, and newlines. Full Xcode is needed for XCTest when the machine defaults to Command Line Tools.
+
+Manual integration checks after enabling the extension:
+
+- Test background, folder, and file context menus, including a folder with spaces and Unicode.
+- Test multiple files in one directory and selections across directories.
+- Test with Ghostty closed and already running; test a mounted volume.
+- Log out and back in: the menu bar app should start without opening setup.
+
+## Architecture
+
+`FinderExtension/` contributes native context menus and observes root/mounted-volume URLs. It captures the selection when constructing each menu, then forwards it to the containing app using an encoded URL request. It does not read file contents or scan directories.
+
+`App/` resolves the selected paths and sends only directories to Ghostty using `NSWorkspace`. The SwiftUI settings window manages `SMAppService.mainApp` login registration and links to macOS extension management. The host is unsandboxed so it can resolve paths throughout Finder; the extension is sandboxed. No AppleScript or Automation permission is needed.
+
+`Shared/` contains request encoding/validation and directory resolution, exercised by the Swift package tests.
+
+## Uninstall
+
+Turn off **Launch at login** in the app, disable its Finder extension in System Settings, quit it from the menu bar, and remove `~/Applications/Open in Ghostty.app`.
