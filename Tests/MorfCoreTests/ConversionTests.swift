@@ -14,6 +14,7 @@ final class ConversionTests: XCTestCase {
         XCTAssertEqual(FileCategory.category(for: URL(fileURLWithPath: "/tmp/song.flac")), .audio)
         XCTAssertEqual(FileCategory.category(for: URL(fileURLWithPath: "/tmp/song.mp3")), .audio)
         XCTAssertEqual(FileCategory.category(for: URL(fileURLWithPath: "/tmp/doc.docx")), .document)
+        XCTAssertEqual(FileCategory.category(for: URL(fileURLWithPath: "/tmp/invoice.PDF")), .pdf)
         XCTAssertNil(FileCategory.category(for: URL(fileURLWithPath: "/tmp/folder/", isDirectory: true)))
         XCTAssertNil(FileCategory.category(for: URL(fileURLWithPath: "/tmp/archive.zip")))
         XCTAssertNil(FileCategory.category(for: URL(fileURLWithPath: "/tmp/README")))
@@ -43,6 +44,12 @@ final class ConversionTests: XCTestCase {
         XCTAssertTrue(videoGroups[0].map(\.format).contains(.mov))
         XCTAssertTrue(videoGroups[0].map(\.format).contains(.gif))
         XCTAssertEqual(videoGroups[1].map(\.format), [.mp3, .m4a, .wav])
+
+        // PDF menu offers image formats and excludes PDF.
+        let pdf = [URL(fileURLWithPath: "/tmp/slides.pdf")]
+        let pdfGroups = try XCTUnwrap(ConversionMenuPlan.menuGroups(for: pdf))
+        XCTAssertEqual(pdfGroups.count, 1)
+        XCTAssertEqual(pdfGroups[0].map(\.format), [.png, .jpeg, .webp, .heic, .tiff])
 
         // Mixed categories return nil.
         XCTAssertNil(ConversionMenuPlan.menuGroups(for: [
@@ -91,6 +98,26 @@ final class ConversionTests: XCTestCase {
         try Data("existing 2".utf8).write(to: second)
         let third = OutputPathResolver.uniqueOutputURL(for: input, format: .jpeg)
         XCTAssertEqual(third.lastPathComponent, "photo (3).jpg")
+
+        // Multi-page PDF page naming and collision avoidance.
+        let pdfInput = dir.appendingPathComponent("deck.pdf")
+        let pages3 = OutputPathResolver.uniquePageOutputURLs(for: pdfInput, pageCount: 3, format: .png)
+        XCTAssertEqual(pages3.map(\.lastPathComponent), [
+            "deck - Page 1.png",
+            "deck - Page 2.png",
+            "deck - Page 3.png",
+        ])
+        try Data("page 2".utf8).write(to: pages3[1])
+        let pages3Retry = OutputPathResolver.uniquePageOutputURLs(for: pdfInput, pageCount: 3, format: .png)
+        XCTAssertEqual(pages3Retry.map(\.lastPathComponent), [
+            "deck (2) - Page 1.png",
+            "deck (2) - Page 2.png",
+            "deck (2) - Page 3.png",
+        ])
+
+        let pages10 = OutputPathResolver.uniquePageOutputURLs(for: pdfInput, pageCount: 10, format: .jpeg)
+        XCTAssertEqual(pages10.first?.lastPathComponent, "deck - Page 01.jpg")
+        XCTAssertEqual(pages10.last?.lastPathComponent, "deck - Page 10.jpg")
     }
 
     func testMenuTagAndTitleLookup() {
@@ -129,6 +156,47 @@ final class ConversionTests: XCTestCase {
         // Skipping when already in target format.
         let skipped = try await converter.convert(inputURL: pngURL, to: .png, skipIfAlreadyInFormat: true)
         XCTAssertNil(skipped)
+    }
+
+    func testConvertPDFToImagesEndToEnd() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let singlePagePDF = dir.appendingPathComponent("single.pdf")
+        try writeSamplePDF(to: singlePagePDF, pageCount: 1)
+
+        let converter = FileConverter()
+        for target: ConversionFormat in [.png, .jpeg, .tiff, .heic] {
+            let outputs = try await converter.convertAll(inputURL: singlePagePDF, to: target)
+            XCTAssertEqual(outputs.count, 1)
+            let output = try XCTUnwrap(outputs.first)
+            XCTAssertEqual(output.lastPathComponent, "single.\(target.fileExtension)")
+            XCTAssertGreaterThan(try Data(contentsOf: output).count, 0)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+            let rendered = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(rendered.width, 200)
+            XCTAssertEqual(rendered.height, 100)
+        }
+
+        let multiPagePDF = dir.appendingPathComponent("slides.pdf")
+        try writeSamplePDF(to: multiPagePDF, pageCount: 3)
+        let pageOutputs = try await converter.convertAll(inputURL: multiPagePDF, to: .png)
+        XCTAssertEqual(pageOutputs.map(\.lastPathComponent), [
+            "slides - Page 1.png",
+            "slides - Page 2.png",
+            "slides - Page 3.png",
+        ])
+        for output in pageOutputs {
+            XCTAssertGreaterThan(try Data(contentsOf: output).count, 0)
+        }
+
+        if converter.cwebpURL != nil || converter.ffmpegURL != nil {
+            let webpOutputs = try await converter.convertAll(inputURL: singlePagePDF, to: .webp)
+            XCTAssertEqual(webpOutputs.count, 1)
+            XCTAssertEqual(webpOutputs[0].pathExtension, "webp")
+            XCTAssertGreaterThan(try Data(contentsOf: webpOutputs[0]).count, 0)
+        }
     }
 
     func testConvertDocumentEndToEnd() async throws {
@@ -213,6 +281,18 @@ final class ConversionTests: XCTestCase {
         let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(dest, image, nil)
         XCTAssertTrue(CGImageDestinationFinalize(dest))
+    }
+
+    private func writeSamplePDF(to url: URL, pageCount: Int) throws {
+        var mediaBox = CGRect(x: 0, y: 0, width: 100, height: 50)
+        let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &mediaBox, nil))
+        for page in 0..<pageCount {
+            context.beginPDFPage(nil)
+            context.setFillColor(CGColor(red: 0.1 * CGFloat(page + 1), green: 0.4, blue: 0.8, alpha: 1))
+            context.fill(CGRect(x: 10, y: 10, width: 80, height: 30))
+            context.endPDFPage()
+        }
+        context.closePDF()
     }
 
     private func writeSilentWAV(to url: URL) throws {

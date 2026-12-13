@@ -2,6 +2,7 @@ import Foundation
 
 enum FileCategory: String, CaseIterable, Sendable, Equatable {
     case image
+    case pdf
     case video
     case audio
     case document
@@ -11,6 +12,7 @@ enum FileCategory: String, CaseIterable, Sendable, Equatable {
         for ext in ["png", "jpg", "jpeg", "webp", "heic", "heif", "tiff", "tif", "bmp", "gif", "ico", "avif", "jp2"] {
             map[ext] = .image
         }
+        map["pdf"] = .pdf
         for ext in ["mp4", "mov", "mkv", "webm", "avi", "m4v", "flv", "wmv", "ts", "mts", "m2ts", "mpg", "mpeg", "3gp", "ogv"] {
             map[ext] = .video
         }
@@ -145,6 +147,10 @@ enum ConversionMenuPlan {
             rawGroups = [[.png, .jpeg, .webp, .heic, .tiff, .gif, .pdf].map {
                 Option(format: $0, title: $0.displayName)
             }]
+        case .pdf:
+            rawGroups = [[.png, .jpeg, .webp, .heic, .tiff].map {
+                Option(format: $0, title: $0.displayName)
+            }]
         case .video:
             rawGroups = [
                 [.mp4, .mov, .webm, .mkv, .gif].map { Option(format: $0, title: $0.displayName) },
@@ -237,6 +243,43 @@ enum OutputPathResolver {
             let candidate = directory.appendingPathComponent("\(baseName) (\(counter)).\(ext)")
             if !fileManager.fileExists(atPath: candidate.path) {
                 return candidate
+            }
+            counter += 1
+        }
+    }
+
+    static func uniquePageOutputURLs(
+        for inputURL: URL,
+        pageCount: Int,
+        format: ConversionFormat,
+        fileManager: FileManager = .default
+    ) -> [URL] {
+        guard pageCount > 1 else {
+            return [uniqueOutputURL(for: inputURL, format: format, fileManager: fileManager)]
+        }
+
+        let directory = inputURL.deletingLastPathComponent()
+        let baseName = inputURL.deletingPathExtension().lastPathComponent
+        let ext = format.fileExtension
+        let digits = String(pageCount).count
+
+        func candidates(suffix: String) -> [URL] {
+            (1...pageCount).map { page in
+                let number = String(format: "%0*d", digits, page)
+                return directory.appendingPathComponent("\(baseName)\(suffix) - Page \(number).\(ext)")
+            }
+        }
+
+        let primary = candidates(suffix: "")
+        if primary.allSatisfy({ !fileManager.fileExists(atPath: $0.path) }) {
+            return primary
+        }
+
+        var counter = 2
+        while true {
+            let batch = candidates(suffix: " (\(counter))")
+            if batch.allSatisfy({ !fileManager.fileExists(atPath: $0.path) }) {
+                return batch
             }
             counter += 1
         }

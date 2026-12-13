@@ -12,6 +12,7 @@ final class FinderSync: FIFinderSync {
     private let logger = Logger(subsystem: "com.musfixes.OpenInGhostty.FinderExtension", category: "Finder")
     private var contextualURLs: [URL] = []
     private var contextualTargets: [OpenTarget] = []
+    private var contextualCustomActions: [CustomAction] = []
     private var newFileSnapshots: [[Int: NewFileMenuAction]] = []
     private var nextNewFileTag = 1_000
     private var iconCache: [String: NSImage] = [:]
@@ -77,12 +78,12 @@ final class FinderSync: FIFinderSync {
         }
         guard !urls.isEmpty else { return nil }
 
+        let isContainer = menuKind == .contextualMenuForContainer
+        let menuConfig = ContextMenuConfiguration.load()
         let enabledTargets = OpenTargetStore.load().filter(\.isEnabled)
         let newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
         let enabledNewFiles = newFileConfig.enabledTypes
         let convertGroups = menuKind == .contextualMenuForItems ? ConversionMenuPlan.menuGroups(for: urls) : nil
-
-        guard !enabledTargets.isEmpty || !enabledNewFiles.isEmpty || convertGroups != nil else { return nil }
 
         // Finder proxies NSMenuItems across processes; representedObject does not
         // survive that handoff. Keep the captured context in the extension.
@@ -90,57 +91,82 @@ final class FinderSync: FIFinderSync {
         contextualTargets = enabledTargets
 
         let menu = NSMenu()
+        var matchedCustomActions: [CustomAction] = []
 
-        // 1. Open in targets
-        if enabledTargets.count <= 3 {
-            for (index, target) in enabledTargets.enumerated() {
-                let item = NSMenuItem(title: target.menuTitle, action: #selector(openInTarget(_:)), keyEquivalent: "")
-                item.target = self
-                item.tag = index + 1
-                item.image = menuIcon(systemSymbolName: target.menuSymbolName)
-                menu.addItem(item)
-            }
-        } else {
-            let openInItem = NSMenuItem(title: "Open in", action: nil, keyEquivalent: "")
-            openInItem.image = menuIcon(systemSymbolName: "arrow.up.forward.app")
-            let submenu = NSMenu(title: "Open in")
-            for (index, target) in enabledTargets.enumerated() {
-                let item = NSMenuItem(title: target.name, action: #selector(openInTarget(_:)), keyEquivalent: "")
-                item.target = self
-                item.tag = index + 1
-                item.image = menuIcon(systemSymbolName: target.menuSymbolName)
-                submenu.addItem(item)
-            }
-            openInItem.submenu = submenu
-            menu.addItem(openInItem)
-        }
-
-        // 2. New File
-        if !enabledNewFiles.isEmpty, let targetURL = urls.first {
-            addNewFileItems(to: menu, config: newFileConfig, targetURL: targetURL)
-        }
-
-        // 3. Convert to
-        if let groups = convertGroups {
-            let convertItem = NSMenuItem(title: "Convert to", action: nil, keyEquivalent: "")
-            convertItem.image = menuIcon(systemSymbolName: "arrow.triangle.2.circlepath")
-            let submenu = NSMenu(title: "Convert to")
-            for (groupIndex, group) in groups.enumerated() {
-                if groupIndex > 0 {
-                    submenu.addItem(.separator())
+        for entry in menuConfig.entries where entry.isEnabled {
+            switch entry.kind {
+            case .builtIn(.openIn):
+                guard !enabledTargets.isEmpty else { continue }
+                if enabledTargets.count <= 3 {
+                    for (index, target) in enabledTargets.enumerated() {
+                        let item = NSMenuItem(title: target.menuTitle, action: #selector(openInTarget(_:)), keyEquivalent: "")
+                        item.target = self
+                        item.tag = index + 1
+                        item.image = menuIcon(systemSymbolName: target.menuSymbolName)
+                        menu.addItem(item)
+                    }
+                } else {
+                    let openInItem = NSMenuItem(title: "Open in", action: nil, keyEquivalent: "")
+                    openInItem.image = menuIcon(systemSymbolName: "arrow.up.forward.app")
+                    let submenu = NSMenu(title: "Open in")
+                    for (index, target) in enabledTargets.enumerated() {
+                        let item = NSMenuItem(title: target.name, action: #selector(openInTarget(_:)), keyEquivalent: "")
+                        item.target = self
+                        item.tag = index + 1
+                        item.image = menuIcon(systemSymbolName: target.menuSymbolName)
+                        submenu.addItem(item)
+                    }
+                    openInItem.submenu = submenu
+                    menu.addItem(openInItem)
                 }
-                for option in group {
-                    let optionItem = NSMenuItem(title: option.title, action: #selector(convertSelection(_:)), keyEquivalent: "")
-                    optionItem.target = self
-                    optionItem.tag = option.format.menuTag
-                    submenu.addItem(optionItem)
+
+            case .builtIn(.copyPath):
+                let title = urls.count > 1 ? "Copy Paths" : "Copy Path"
+                let copyItem = NSMenuItem(title: title, action: #selector(copyPaths(_:)), keyEquivalent: "")
+                copyItem.target = self
+                copyItem.image = menuIcon(systemSymbolName: BuiltInContextMenuAction.copyPath.symbolName)
+                menu.addItem(copyItem)
+
+            case .builtIn(.newFile):
+                if !enabledNewFiles.isEmpty, let targetURL = urls.first {
+                    addNewFileItems(to: menu, config: newFileConfig, targetURL: targetURL)
                 }
+
+            case .builtIn(.convertTo):
+                if let groups = convertGroups {
+                    let convertItem = NSMenuItem(title: "Convert to", action: nil, keyEquivalent: "")
+                    convertItem.image = menuIcon(systemSymbolName: BuiltInContextMenuAction.convertTo.symbolName)
+                    let submenu = NSMenu(title: "Convert to")
+                    for (groupIndex, group) in groups.enumerated() {
+                        if groupIndex > 0 {
+                            submenu.addItem(.separator())
+                        }
+                        for option in group {
+                            let optionItem = NSMenuItem(title: option.title, action: #selector(convertSelection(_:)), keyEquivalent: "")
+                            optionItem.target = self
+                            optionItem.tag = option.format.menuTag
+                            submenu.addItem(optionItem)
+                        }
+                    }
+                    convertItem.submenu = submenu
+                    menu.addItem(convertItem)
+                }
+
+            case .custom(let actionID):
+                guard let action = menuConfig.customAction(id: actionID),
+                      action.matches(urls: urls, isContainer: isContainer)
+                else { continue }
+                matchedCustomActions.append(action)
+                let customItem = NSMenuItem(title: action.name, action: #selector(runCustomAction(_:)), keyEquivalent: "")
+                customItem.target = self
+                customItem.tag = matchedCustomActions.count
+                customItem.image = menuIcon(systemSymbolName: action.symbolName)
+                menu.addItem(customItem)
             }
-            convertItem.submenu = submenu
-            menu.addItem(convertItem)
         }
 
-        return menu
+        contextualCustomActions = matchedCustomActions
+        return menu.items.isEmpty ? nil : menu
     }
 
     private func makeToolbarNewFileMenu(targetURL: URL?) -> NSMenu {
@@ -245,6 +271,24 @@ final class FinderSync: FIFinderSync {
         guard let format = ConversionFormat.from(menuTag: sender.tag)
             ?? ConversionFormat.from(menuTitle: sender.title),
               let request = ConvertRequest.url(for: contextualURLs, format: format)
+        else { return }
+        forwardToHost(request)
+    }
+
+    @objc private func copyPaths(_ sender: NSMenuItem) {
+        guard let request = CopyPathRequest.url(for: contextualURLs) else { return }
+        forwardToHost(request)
+    }
+
+    @objc private func runCustomAction(_ sender: NSMenuItem) {
+        let action: CustomAction?
+        if sender.tag > 0, contextualCustomActions.indices.contains(sender.tag - 1) {
+            action = contextualCustomActions[sender.tag - 1]
+        } else {
+            action = contextualCustomActions.first { $0.name == sender.title }
+        }
+        guard let action,
+              let request = CustomActionRequest.url(for: contextualURLs, actionID: action.id)
         else { return }
         forwardToHost(request)
     }

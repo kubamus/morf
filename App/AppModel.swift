@@ -12,6 +12,7 @@ final class AppModel: ObservableObject {
 
     enum SettingsTab: String, CaseIterable, Hashable {
         case general = "General"
+        case menu = "Menu"
         case openIn = "Open in"
         case newFile = "New File"
     }
@@ -24,6 +25,7 @@ final class AppModel: ObservableObject {
     @Published var loginStatus = SMAppService.mainApp.status
     @Published var openTargets: [OpenTarget]
     @Published var newFileConfig: NewFileConfiguration
+    @Published var contextMenuConfig: ContextMenuConfiguration
     @Published var errorMessage: String?
 
     var launchAtLogin: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
@@ -36,6 +38,7 @@ final class AppModel: ObservableObject {
         self.cutPasteEnabled = defaults.bool(forKey: Self.cutPasteDefaultsKey)
         self.openTargets = OpenTargetStore.load()
         self.newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
+        self.contextMenuConfig = ContextMenuConfiguration.load()
     }
 
     func refresh() {
@@ -45,6 +48,7 @@ final class AppModel: ObservableObject {
         loginStatus = SMAppService.mainApp.status
         openTargets = OpenTargetStore.load()
         newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
+        contextMenuConfig = ContextMenuConfiguration.load()
         syncCutPasteController()
     }
 
@@ -219,6 +223,58 @@ final class AppModel: ObservableObject {
             } else {
                 config.types.append(updated)
             }
+        }
+    }
+
+    // MARK: - Context Menu & Custom Actions
+
+    @discardableResult
+    func updateContextMenuConfig(_ change: (inout ContextMenuConfiguration) -> Void) -> Bool {
+        let previous = contextMenuConfig
+        change(&contextMenuConfig)
+        contextMenuConfig = contextMenuConfig.normalized()
+        do {
+            try contextMenuConfig.save()
+            errorMessage = nil
+            return true
+        } catch {
+            contextMenuConfig = previous
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func setContextMenuEntryEnabled(kind: ContextMenuActionEntry.Kind, enabled: Bool) {
+        updateContextMenuConfig { config in
+            if let idx = config.entries.firstIndex(where: { $0.kind == kind }) {
+                config.entries[idx].isEnabled = enabled
+            }
+        }
+    }
+
+    func moveContextMenuEntry(_ index: Int, by offset: Int) {
+        let destination = index + offset
+        guard contextMenuConfig.entries.indices.contains(index),
+              contextMenuConfig.entries.indices.contains(destination)
+        else { return }
+        updateContextMenuConfig { $0.entries.swapAt(index, destination) }
+    }
+
+    func saveCustomAction(_ updated: CustomAction) -> Bool {
+        updateContextMenuConfig { config in
+            if let idx = config.customActions.firstIndex(where: { $0.id == updated.id }) {
+                config.customActions[idx] = updated
+            } else {
+                config.customActions.append(updated)
+                config.entries.append(ContextMenuActionEntry(kind: .custom(updated.id), isEnabled: true))
+            }
+        }
+    }
+
+    func removeCustomAction(id: UUID) {
+        updateContextMenuConfig { config in
+            config.customActions.removeAll { $0.id == id }
+            config.entries.removeAll { $0.kind == .custom(id) }
         }
     }
 

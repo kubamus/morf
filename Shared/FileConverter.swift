@@ -76,13 +76,28 @@ struct FileConverter: Sendable {
     }
 
     /// Converts a single file into `format`, saving alongside the input file with a unique name.
-    /// Returns the created output URL, or `nil` if skipped because the input is already in the target format
-    /// when `skipIfAlreadyInFormat` is true.
+    /// Returns the created output URL (or first output URL for multi-page PDFs), or `nil` if skipped
+    /// because the input is already in the target format when `skipIfAlreadyInFormat` is true.
     func convert(
         inputURL: URL,
         to format: ConversionFormat,
         skipIfAlreadyInFormat: Bool = false
     ) async throws -> URL? {
+        let outputs = try await convertAll(
+            inputURL: inputURL,
+            to: format,
+            skipIfAlreadyInFormat: skipIfAlreadyInFormat
+        )
+        return outputs.first
+    }
+
+    /// Converts a single file into `format`, returning all created output URLs
+    /// (multiple files for multi-page PDFs), or an empty array if skipped.
+    func convertAll(
+        inputURL: URL,
+        to format: ConversionFormat,
+        skipIfAlreadyInFormat: Bool = false
+    ) async throws -> [URL] {
         try Task.checkCancellation()
 
         let values = try inputURL.resourceValues(forKeys: [.isDirectoryKey])
@@ -91,11 +106,15 @@ struct FileConverter: Sendable {
         }
 
         if skipIfAlreadyInFormat, format.sourceAliases.contains(inputURL.pathExtension.lowercased()) {
-            return nil
+            return []
         }
 
         guard let category = FileCategory.category(for: inputURL) else {
             throw ConversionError.unsupportedInput(inputURL.lastPathComponent)
+        }
+
+        if category == .pdf {
+            return try await convertPDF(from: inputURL, to: format)
         }
 
         let outputURL = OutputPathResolver.uniqueOutputURL(for: inputURL, format: format)
@@ -104,6 +123,8 @@ struct FileConverter: Sendable {
             switch category {
             case .image:
                 try await convertImage(from: inputURL, to: outputURL, format: format)
+            case .pdf:
+                break
             case .video:
                 try await convertVideo(from: inputURL, to: outputURL, format: format)
             case .audio:
@@ -120,7 +141,7 @@ struct FileConverter: Sendable {
         }
 
         try Task.checkCancellation()
-        return outputURL
+        return [outputURL]
     }
 
     // MARK: - Images
@@ -265,6 +286,155 @@ struct FileConverter: Sendable {
         context.fill(rect)
         context.draw(image, in: rect)
         return context.makeImage() ?? image
+    }
+
+    // MARK: - PDF to Image
+
+    private func convertPDF(from input: URL, to format: ConversionFormat) async throws -> [URL] {
+        guard [.png, .jpeg, .webp, .heic, .tiff].contains(format) else {
+            throw ConversionError.unsupportedInput(input.lastPathComponent)
+        }
+
+        guard let document = CGPDFDocument(input as CFURL), document.numberOfPages > 0 else {
+            throw ConversionError.conversionFailed("Could not open PDF “\(input.lastPathComponent)”.")
+        }
+
+        let pageCount = document.numberOfPages
+        let outputURLs = OutputPathResolver.uniquePageOutputURLs(for: input, pageCount: pageCount, format: format)
+        var createdURLs: [URL] = []
+
+        do {
+            for pageNumber in 1...pageCount {
+                try Task.checkCancellation()
+                guard let page = document.page(at: pageNumber) else {
+                    throw ConversionError.conversionFailed("Could not read page \(pageNumber) of “\(input.lastPathComponent)”.")
+                }
+
+                let cgImage = try renderPDFPage(page, sourceName: input.lastPathComponent, pageNumber: pageNumber)
+                let outputURL = outputURLs[pageNumber - 1]
+                try await writeRenderedImage(cgImage, to: outputURL, format: format)
+                createdURLs.append(outputURL)
+            }
+        } catch {
+            for url in createdURLs {
+                try? FileManager.default.removeItem(at: url)
+            }
+            if error is CancellationError {
+                throw ConversionError.cancelled
+            }
+            throw error
+        }
+
+        try Task.checkCancellation()
+        return createdURLs
+    }
+
+    private func renderPDFPage(_ page: CGPDFPage, sourceName: String, pageNumber: Int) throws -> CGImage {
+        let rawBox = page.getBoxRect(.cropBox)
+        let box = rawBox.isEmpty ? page.getBoxRect(.mediaBox) : rawBox
+        guard box.width > 0, box.height > 0 else {
+            throw ConversionError.conversionFailed("Page \(pageNumber) of “\(sourceName)” has invalid dimensions.")
+        }
+
+        let rotation = ((page.rotationAngle % 360) + 360) % 360
+        let rotatedSize = (rotation == 90 || rotation == 270)
+            ? CGSize(width: box.height, height: box.width)
+            : box.size
+
+        // Render at 2x (144 DPI) for crisp text, capping maximum dimension to avoid excessive memory usage.
+        let defaultScale: CGFloat = 2.0
+        let maxDimension: CGFloat = 8192
+        let longestSide = max(rotatedSize.width, rotatedSize.height)
+        let scale = min(defaultScale, maxDimension / longestSide)
+
+        let pixelWidth = max(1, Int((rotatedSize.width * scale).rounded()))
+        let pixelHeight = max(1, Int((rotatedSize.height * scale).rounded()))
+        let targetRect = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: pixelWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            throw ConversionError.conversionFailed("Could not allocate image buffer for page \(pageNumber) of “\(sourceName)”.")
+        }
+
+        context.interpolationQuality = .high
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(targetRect)
+
+        let transform = page.getDrawingTransform(.cropBox, rect: targetRect, rotate: 0, preserveAspectRatio: true)
+        context.concatenate(transform)
+        context.drawPDFPage(page)
+
+        guard let image = context.makeImage() else {
+            throw ConversionError.conversionFailed("Failed to render page \(pageNumber) of “\(sourceName)”.")
+        }
+        return image
+    }
+
+    private func writeRenderedImage(_ image: CGImage, to output: URL, format: ConversionFormat) async throws {
+        if format == .webp {
+            if Self.imageIOSupportsWriting("org.webmproject.webp") {
+                if (try? writeCGImage(image, to: output, uti: "org.webmproject.webp", quality: 0.85)) != nil {
+                    return
+                }
+            }
+            let tempPNG = FileManager.default.temporaryDirectory
+                .appendingPathComponent("morf-pdf-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: tempPNG) }
+            try writeCGImage(image, to: tempPNG, uti: UTType.png.identifier, quality: nil)
+
+            if let cwebp = cwebpURL {
+                try await runProcess(cwebp, arguments: ["-quiet", "-q", "85", tempPNG.path, "-o", output.path])
+                return
+            }
+            if let ffmpeg = ffmpegURL {
+                try await runProcess(ffmpeg, arguments: ["-v", "error", "-y", "-i", tempPNG.path, "-quality", "85", output.path])
+                return
+            }
+            throw ConversionError.toolRequired(tool: "ffmpeg", format: .webp)
+        }
+
+        let uti: String
+        let quality: Double?
+        switch format {
+        case .png:
+            uti = UTType.png.identifier
+            quality = nil
+        case .jpeg:
+            uti = UTType.jpeg.identifier
+            quality = 0.90
+        case .heic:
+            uti = UTType.heic.identifier
+            quality = 0.88
+        case .tiff:
+            uti = UTType.tiff.identifier
+            quality = nil
+        default:
+            throw ConversionError.unsupportedInput(output.lastPathComponent)
+        }
+
+        try writeCGImage(image, to: output, uti: uti, quality: quality)
+    }
+
+    private func writeCGImage(_ image: CGImage, to output: URL, uti: String, quality: Double?) throws {
+        guard let destination = CGImageDestinationCreateWithURL(output as CFURL, uti as CFString, 1, nil) else {
+            throw ConversionError.conversionFailed("Could not create image “\(output.lastPathComponent)”.")
+        }
+        var options: [CFString: Any] = [:]
+        if let quality {
+            options[kCGImageDestinationLossyCompressionQuality] = quality
+        }
+        CGImageDestinationAddImage(destination, image, options.isEmpty ? nil : options as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw ConversionError.conversionFailed("Failed to write converted image “\(output.lastPathComponent)”.")
+        }
     }
 
     // MARK: - Video

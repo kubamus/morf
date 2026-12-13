@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         OpenTargetStore.syncToExtensionContainer()
         NewFileConfiguration.syncToExtensionContainer()
+        ContextMenuConfiguration.syncToExtensionContainer()
 
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "hasLaunched") {
@@ -41,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else if NewFileRequest.isSettingsRequest(url) {
                 AppModel.shared.selectedTab = .newFile
                 showSettings()
+            } else if let copyPaths = CopyPathRequest.parse(from: url) {
+                copyPathsToPasteboard(copyPaths)
+            } else if let customAction = CustomActionRequest.parse(from: url) {
+                runCustomAction(id: customAction.actionID, urls: customAction.urls)
             }
         }
     }
@@ -119,6 +124,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "OK")
             NSApplication.shared.activate(ignoringOtherApps: true)
             alert.runModal()
+        }
+    }
+
+    private func copyPathsToPasteboard(_ urls: [URL]) {
+        let text = CopyPathRequest.clipboardText(for: urls)
+        guard !text.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    private func runCustomAction(id: UUID, urls: [URL]) {
+        let config = ContextMenuConfiguration.load()
+        guard let action = config.customAction(id: id) else {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t run custom action"
+            alert.informativeText = CustomActionError.actionNotFound.localizedDescription
+            alert.addButton(withTitle: "OK")
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            alert.runModal()
+            return
+        }
+
+        Task {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try await CustomActionRunner.run(action, urls: urls)
+                }.value
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t run “\(action.name)”"
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: "OK")
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
         }
     }
 

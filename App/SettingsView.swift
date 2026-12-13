@@ -30,6 +30,8 @@ struct SettingsView: View {
                     switch model.selectedTab {
                     case .general:
                         generalTab
+                    case .menu:
+                        ContextMenuSettingsView(model: model)
                     case .openIn:
                         openInTab
                     case .newFile:
