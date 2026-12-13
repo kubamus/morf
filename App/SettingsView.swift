@@ -10,7 +10,7 @@ struct SettingsView: View {
                 Image(systemName: "terminal.fill")
                     .font(.system(size: 34)).foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Open in Ghostty").font(.title2.bold())
+                    Text("musfixes").font(.title2.bold())
                     Text("Your Finder folder, one click away.").foregroundStyle(.secondary)
                 }
             }
@@ -19,7 +19,7 @@ struct SettingsView: View {
                 status("Ghostty installed", enabled: model.ghosttyInstalled)
                 status("Finder extension enabled", enabled: model.finderEnabled)
                 if !model.finderEnabled {
-                    Text("Enable Open in Ghostty under General → Login Items & Extensions → File Providers. Some macOS versions list it under Finder Extensions.")
+                    Text("Enable musfixes under General → Login Items & Extensions → File Providers. Some macOS versions list it under Finder Extensions.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("Enable Finder Extension…", action: model.enableFinderExtension)
                 }
@@ -38,9 +38,10 @@ struct SettingsView: View {
             Divider()
             Text("Right-click a folder or empty space in Finder and choose “Open in Ghostty”. For files, the containing folder opens. Multiple selections open once per folder.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Runs quietly in the menu bar. Closing this window keeps the app running.")
+            Text("Runs silently in the background. Open musfixes from Applications to return to settings. Closing this window keeps the app running.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
+                Button("Quit musfixes") { NSApplication.shared.terminate(nil) }
                 Spacer()
                 Button("Refresh Status", action: model.refresh)
             }

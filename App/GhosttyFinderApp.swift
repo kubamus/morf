@@ -2,16 +2,12 @@ import AppKit
 import SwiftUI
 
 @main
-struct GhosttyFinderApp: App {
+struct MusfixesApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra("Open in Ghostty", systemImage: "terminal") {
-            Button("Settings…") { delegate.showSettings() }
-            Button("Open Home in Ghostty") { delegate.open([FileManager.default.homeDirectoryForCurrentUser]) }
-            Divider()
-            Button("Quit Open in Ghostty") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+        Settings {
+            SettingsView()
         }
     }
 }
@@ -27,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppModel.shared.setLaunchAtLogin(true)
             showSettings()
         }
+        AppModel.shared.updateLoginRegistrationForCurrentLocation()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -43,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showSettings() {
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
-            window.title = "Open in Ghostty"
+            window.title = "musfixes"
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
             window.center()

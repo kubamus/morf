@@ -33,4 +33,22 @@ final class AppModel: ObservableObject {
     func enableFinderExtension() {
         FIFinderSyncController.showExtensionManagementInterface()
     }
+
+    /// A renamed/moved app needs its login item to point at the new bundle path.
+    /// Preserve an explicitly disabled login item rather than enabling it again.
+    func updateLoginRegistrationForCurrentLocation() {
+        let defaults = UserDefaults.standard
+        let path = Bundle.main.bundleURL.path
+        guard defaults.string(forKey: "loginItemAppPath") != path else { return }
+        do {
+            if launchAtLogin {
+                try SMAppService.mainApp.unregister()
+                try SMAppService.mainApp.register()
+            }
+            defaults.set(path, forKey: "loginItemAppPath")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        refresh()
+    }
 }

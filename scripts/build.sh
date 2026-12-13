@@ -14,10 +14,10 @@ if [[ -z "$identity" ]]; then
     identity="$(security find-identity -v -p codesigning | sed -n 's/.*"\(.*\)".*/\1/p' | head -1)"
     identity="${identity:--}"
 fi
-xcodebuild -project "Open in Ghostty.xcodeproj" -scheme "Open in Ghostty" \
+xcodebuild -project "musfixes.xcodeproj" -scheme "musfixes" \
     -configuration Release -derivedDataPath build \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" build
-printf '\nBuilt: %s/build/Build/Products/Release/Open in Ghostty.app\n' "$PWD"
+printf '\nBuilt: %s/build/Build/Products/Release/musfixes.app\n' "$PWD"
 if [[ "$identity" == "-" ]]; then
     printf 'Ad-hoc build: Finder may require an Apple Development signature to load the extension.\n'
 fi

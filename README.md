@@ -1,12 +1,12 @@
-# Open in Ghostty
+# musfixes
 
-A small SwiftUI menu bar app with a native Finder Sync extension. Requires **macOS 13+**, **Ghostty**, and **Xcode 15+** to build. No third-party dependencies.
+A small SwiftUI background app with a native Finder Sync extension. Requires **macOS 13+**, **Ghostty**, and **Xcode 15+** to build. No third-party dependencies.
 
 - Right-click empty space in a Finder folder → **Open in Ghostty** opens that folder.
 - Right-click a directory → opens that directory.
 - Right-click a file → opens its parent directory, without executing the file.
 - Select several items → opens each distinct containing directory once.
-- Starts at login by default after the first launch. No Dock icon, polling, network requests, or background shell processes.
+- Starts at login by default after the first launch. No Dock or menu bar icon, polling, network requests, or background shell processes.
 
 Ghostty receives native folder-open events and follows its `macos-dock-drop-behavior` setting (new window by default; new tab if configured). Works whether Ghostty is already running or closed. Mounted external disks and network volumes are included. Finder virtual views such as Recents, search results, and Trash may not offer the background action; select a real item instead.
 
@@ -18,9 +18,9 @@ Ghostty receives native folder-open events and follows its `macos-dock-drop-beha
 
 This builds a universal Apple Silicon/Intel app, installs it into `~/Applications`, and opens setup. Set `INSTALL_DIR=/Applications` if preferred. The script refuses to replace an existing installation.
 
-1. In the app, click **Enable Finder Extension…**, then enable **Open in Ghostty**. On current macOS versions this is in **System Settings → General → Login Items & Extensions → File Providers** (the ⓘ button). Some versions list it under **Finder Extensions**, including **Privacy & Security → Extensions → Finder Extensions** on older macOS releases.
+1. In the app, click **Enable Finder Extension…**, then enable **musfixes**. On current macOS versions this is in **System Settings → General → Login Items & Extensions → File Providers** (the ⓘ button). Some versions list it under **Finder Extensions**, including **Privacy & Security → Extensions → Finder Extensions** on older macOS releases.
 2. Leave **Launch at login** on. If macOS requests approval, use the app’s **Approve in Login Items…** button.
-3. Close setup. The terminal icon in the menu bar provides settings and Quit.
+3. Close setup. The app runs silently with no menu bar or Dock icon. Open musfixes from Applications whenever you need settings or the Quit button.
 
 The app must stay at its installed path for login registration and extension discovery. If Finder hasn’t refreshed the menu, close and reopen its window; logging out and back in also reloads extensions. macOS owns extension approval; installing the app does not bypass it.
 
@@ -30,9 +30,9 @@ To build without installing:
 ./scripts/build.sh
 ```
 
-Output: `build/Build/Products/Release/Open in Ghostty.app`. The script uses the first available code signing identity. Override with `SIGNING_IDENTITY="Apple Development: …"`. With no identity it creates an ad-hoc build, which macOS may refuse to load as a Finder extension. For reliable installation, use an Apple Development identity. Distribution to other Macs requires appropriate signing and notarization.
+Output: `build/Build/Products/Release/musfixes.app`. The script uses the first available code signing identity. Override with `SIGNING_IDENTITY="Apple Development: …"`. With no identity it creates an ad-hoc build, which macOS may refuse to load as a Finder extension. For reliable installation, use an Apple Development identity. Distribution to other Macs requires appropriate signing and notarization.
 
-You can also open `Open in Ghostty.xcodeproj`, select your signing team for both targets, and run the **Open in Ghostty** scheme. No project generator is required.
+You can also open `musfixes.xcodeproj`, select your signing team for both targets, and run the **musfixes** scheme. No project generator is required.
 
 ## Verification
 
@@ -47,7 +47,7 @@ Manual integration checks after enabling the extension:
 - Test background, folder, and file context menus, including a folder with spaces and Unicode.
 - Test multiple files in one directory and selections across directories.
 - Test with Ghostty closed and already running; test a mounted volume.
-- Log out and back in: the menu bar app should start without opening setup.
+- Log out and back in: musfixes should start silently without opening setup.
 
 ## Architecture
 
@@ -59,4 +59,6 @@ Manual integration checks after enabling the extension:
 
 ## Uninstall
 
-Turn off **Launch at login** in the app, disable its Finder extension in System Settings, quit it from the menu bar, and remove `~/Applications/Open in Ghostty.app`.
+Turn off **Launch at login** in the app, disable its Finder extension in System Settings, click **Quit musfixes** in settings, and remove `~/Applications/musfixes.app`.
+
+The app retains its original bundle identifiers so existing Finder extension approval and preferences survive the rename. Login registration is refreshed after an app path change when launch at login is enabled.
