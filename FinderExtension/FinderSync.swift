@@ -4,10 +4,23 @@ import OSLog
 
 @objc(GhosttyFinderSync)
 final class FinderSync: FIFinderSync {
+    private struct NewFileMenuAction {
+        let typeID: String
+        let targetURL: URL
+    }
+
     private let logger = Logger(subsystem: "com.musfixes.OpenInGhostty.FinderExtension", category: "Finder")
     private var contextualURLs: [URL] = []
     private var contextualTargets: [OpenTarget] = []
+    private var newFileSnapshots: [[Int: NewFileMenuAction]] = []
+    private var nextNewFileTag = 1_000
     private var iconCache: [String: NSImage] = [:]
+
+    override var toolbarItemName: String { "New File" }
+    override var toolbarItemToolTip: String { "Create a file with morf" }
+    override var toolbarItemImage: NSImage {
+        NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: "New File") ?? NSImage()
+    }
 
     private func menuIcon(systemSymbolName: String) -> NSImage? {
         if let cached = iconCache[systemSymbolName] { return cached }
@@ -47,6 +60,12 @@ final class FinderSync: FIFinderSync {
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         let controller = FIFinderSyncController.default()
+
+        if menuKind == .toolbarItemMenu {
+            let target = controller.targetedURL() ?? controller.selectedItemURLs()?.first
+            return makeToolbarNewFileMenu(targetURL: target)
+        }
+
         let urls: [URL]
         switch menuKind {
         case .contextualMenuForContainer:
@@ -59,8 +78,11 @@ final class FinderSync: FIFinderSync {
         guard !urls.isEmpty else { return nil }
 
         let enabledTargets = OpenTargetStore.load().filter(\.isEnabled)
+        let newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
+        let enabledNewFiles = newFileConfig.enabledTypes
         let convertGroups = menuKind == .contextualMenuForItems ? ConversionMenuPlan.menuGroups(for: urls) : nil
-        guard !enabledTargets.isEmpty || convertGroups != nil else { return nil }
+
+        guard !enabledTargets.isEmpty || !enabledNewFiles.isEmpty || convertGroups != nil else { return nil }
 
         // Finder proxies NSMenuItems across processes; representedObject does not
         // survive that handoff. Keep the captured context in the extension.
@@ -69,6 +91,7 @@ final class FinderSync: FIFinderSync {
 
         let menu = NSMenu()
 
+        // 1. Open in targets
         if enabledTargets.count <= 3 {
             for (index, target) in enabledTargets.enumerated() {
                 let item = NSMenuItem(title: target.menuTitle, action: #selector(openInTarget(_:)), keyEquivalent: "")
@@ -92,6 +115,12 @@ final class FinderSync: FIFinderSync {
             menu.addItem(openInItem)
         }
 
+        // 2. New File
+        if !enabledNewFiles.isEmpty, let targetURL = urls.first {
+            addNewFileItems(to: menu, config: newFileConfig, targetURL: targetURL)
+        }
+
+        // 3. Convert to
         if let groups = convertGroups {
             let convertItem = NSMenuItem(title: "Convert to", action: nil, keyEquivalent: "")
             convertItem.image = menuIcon(systemSymbolName: "arrow.triangle.2.circlepath")
@@ -114,6 +143,81 @@ final class FinderSync: FIFinderSync {
         return menu
     }
 
+    private func makeToolbarNewFileMenu(targetURL: URL?) -> NSMenu {
+        let menu = NSMenu(title: "New File")
+        let config = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
+        let enabledTypes = config.enabledTypes
+        var snapshot: [Int: NewFileMenuAction] = [:]
+
+        if let targetURL, !enabledTypes.isEmpty {
+            for type in enabledTypes {
+                let item = NSMenuItem(title: type.title, action: #selector(createNewFile(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = allocateNewFileTag()
+                snapshot[item.tag] = NewFileMenuAction(typeID: type.id, targetURL: targetURL)
+                menu.addItem(item)
+            }
+        } else {
+            let message = enabledTypes.isEmpty ? "Enable file types in morf…" : "Choose a Finder folder to create a file"
+            menu.addItem(NSMenuItem(title: message, action: nil, keyEquivalent: ""))
+        }
+        recordNewFileSnapshot(snapshot)
+
+        menu.addItem(.separator())
+        let customize = NSMenuItem(title: "Customize…", action: #selector(openNewFileSettings(_:)), keyEquivalent: "")
+        customize.target = self
+        menu.addItem(customize)
+        return menu
+    }
+
+    private func addNewFileItems(to menu: NSMenu, config: NewFileConfiguration, targetURL: URL) {
+        var snapshot: [Int: NewFileMenuAction] = [:]
+        let enabledTypes = config.enabledTypes
+        let containerMenu: NSMenu
+        if config.useSubmenu {
+            let parent = NSMenuItem(title: "New File", action: nil, keyEquivalent: "")
+            parent.image = menuIcon(systemSymbolName: "doc.badge.plus")
+            let submenu = NSMenu(title: "New File")
+            parent.submenu = submenu
+            menu.addItem(parent)
+            containerMenu = submenu
+        } else {
+            containerMenu = menu
+        }
+
+        for type in enabledTypes {
+            let item = NSMenuItem(title: type.title, action: #selector(createNewFile(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = allocateNewFileTag()
+            if !config.useSubmenu {
+                item.image = menuIcon(systemSymbolName: "doc.badge.plus")
+            }
+            snapshot[item.tag] = NewFileMenuAction(typeID: type.id, targetURL: targetURL)
+            containerMenu.addItem(item)
+        }
+        recordNewFileSnapshot(snapshot)
+
+        if config.useSubmenu {
+            containerMenu.addItem(.separator())
+            let customize = NSMenuItem(title: "Customize…", action: #selector(openNewFileSettings(_:)), keyEquivalent: "")
+            customize.target = self
+            containerMenu.addItem(customize)
+        }
+    }
+
+    private func allocateNewFileTag() -> Int {
+        let tag = nextNewFileTag
+        nextNewFileTag += 1
+        return tag
+    }
+
+    private func recordNewFileSnapshot(_ snapshot: [Int: NewFileMenuAction]) {
+        newFileSnapshots.append(snapshot)
+        if newFileSnapshots.count > 8 {
+            newFileSnapshots.removeFirst(newFileSnapshots.count - 8)
+        }
+    }
+
     @objc private func openInTarget(_ sender: NSMenuItem) {
         let target: OpenTarget?
         if sender.tag > 0, contextualTargets.indices.contains(sender.tag - 1) {
@@ -125,6 +229,18 @@ final class FinderSync: FIFinderSync {
         forwardToHost(request)
     }
 
+    @objc private func createNewFile(_ sender: NSMenuItem) {
+        guard let action = newFileSnapshots.reversed().compactMap({ $0[sender.tag] }).first,
+              let request = NewFileRequest.url(for: action.targetURL, typeID: action.typeID)
+        else { return }
+        forwardToHost(request)
+    }
+
+    @objc private func openNewFileSettings(_ sender: NSMenuItem) {
+        guard let request = NewFileRequest.settingsURL else { return }
+        forwardToHost(request, activates: true)
+    }
+
     @objc private func convertSelection(_ sender: NSMenuItem) {
         guard let format = ConversionFormat.from(menuTag: sender.tag)
             ?? ConversionFormat.from(menuTitle: sender.title),
@@ -133,11 +249,11 @@ final class FinderSync: FIFinderSync {
         forwardToHost(request)
     }
 
-    private func forwardToHost(_ request: URL) {
+    private func forwardToHost(_ request: URL, activates: Bool = false) {
         // The containing application is three levels above Contents/PlugIns/*.appex.
         let host = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
+        configuration.activates = activates
         NSWorkspace.shared.open([request], withApplicationAt: host, configuration: configuration) { [logger] _, error in
             if let error { logger.error("Could not launch host: \(error.localizedDescription, privacy: .public)") }
         }

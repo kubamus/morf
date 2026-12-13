@@ -3,6 +3,7 @@
 A small SwiftUI background app with a native Finder Sync extension. Requires **macOS 13+** and **Xcode 15+** to build. No third-party dependencies.
 
 - **Configurable Open in shortcuts**: Right-click empty space, folders, or files in Finder to open them in any configured app (Ghostty by default; add VS Code, Cursor, Zed, Terminal, iTerm, Warp, or any `.app` in settings). Choose **Folder** mode for terminals (opens parent folder for files without executing scripts) or **Files & Folders** mode for editors.
+- **New File in Finder**: Create new files right from Finder's right-click menu or the customizable **New File** Finder toolbar button (`View → Customize Toolbar`). Includes presets (`.txt`, `.md`, `.json`, `.sh`, `.env`, `.yml`, `.gitignore`, `.html`, `.rtf`), custom file types, starter templates, and collision-safe numbering.
 - **Cut & paste files in Finder (`⌘X` / `⌘V`)**: Press `⌘X` on selected files in Finder and `⌘V` in the destination folder to move them using Finder's native Move (`⌘⌥V`) — preserving Finder Undo (`⌘Z`) and conflict dialogs while leaving text editing (renaming, search bars) completely untouched.
 - **Fast Convert to**: Right-click images, videos, audio files, or documents → **Convert to** for one-click conversion saved alongside the originals without overwriting:
   - **Images** (`png`, `jpg`/`jpeg`, `webp`, `heic`/`heif`, `tiff`, `bmp`, `gif`, `ico`, `avif`, `jp2`) → PNG, JPEG, WebP, HEIC, TIFF, GIF, PDF

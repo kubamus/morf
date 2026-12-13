@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         OpenTargetStore.syncToExtensionContainer()
+        NewFileConfiguration.syncToExtensionContainer()
 
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "hasLaunched") {
@@ -35,6 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 open(openRequest.urls, targetID: openRequest.targetID)
             } else if let conversion = ConvertRequest.parse(from: url) {
                 ConversionCoordinator.shared.convert(conversion.urls, to: conversion.format)
+            } else if let newFile = NewFileRequest.parse(from: url) {
+                createNewFile(typeID: newFile.typeID, targetURL: newFile.targetURL)
+            } else if NewFileRequest.isSettingsRequest(url) {
+                AppModel.shared.selectedTab = .newFile
+                showSettings()
             }
         }
     }
@@ -91,6 +97,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 alert.runModal()
             }
+        }
+    }
+
+    private func createNewFile(typeID: String, targetURL: URL) {
+        do {
+            let config = try NewFileConfiguration.load()
+            guard let type = config.types.first(where: { $0.id == typeID }) else {
+                throw NewFileError.invalidConfiguration
+            }
+            let directories = try DirectoryResolver.directories(for: [targetURL])
+            guard let directory = directories.first else {
+                throw NewFileError.notDirectory
+            }
+            let created = try NewFileCreator.create(type: type, in: directory)
+            NSWorkspace.shared.activateFileViewerSelecting([created])
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t create the file"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "OK")
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
     }
 

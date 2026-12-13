@@ -10,12 +10,20 @@ final class AppModel: ObservableObject {
 
     private static let cutPasteDefaultsKey = "cutPasteEnabled"
 
+    enum SettingsTab: String, CaseIterable, Hashable {
+        case general = "General"
+        case openIn = "Open in"
+        case newFile = "New File"
+    }
+
+    @Published var selectedTab: SettingsTab = .general
     @Published var finderEnabled = false
     @Published var accessibilityGranted = false
     @Published var cutPasteEnabled: Bool
     @Published var ffmpegInstalled = false
     @Published var loginStatus = SMAppService.mainApp.status
     @Published var openTargets: [OpenTarget]
+    @Published var newFileConfig: NewFileConfiguration
     @Published var errorMessage: String?
 
     var launchAtLogin: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
@@ -27,6 +35,7 @@ final class AppModel: ObservableObject {
         }
         self.cutPasteEnabled = defaults.bool(forKey: Self.cutPasteDefaultsKey)
         self.openTargets = OpenTargetStore.load()
+        self.newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
     }
 
     func refresh() {
@@ -35,6 +44,7 @@ final class AppModel: ObservableObject {
         ffmpegInstalled = ToolLocator.ffmpegURL != nil
         loginStatus = SMAppService.mainApp.status
         openTargets = OpenTargetStore.load()
+        newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
         syncCutPasteController()
     }
 
@@ -174,6 +184,41 @@ final class AppModel: ObservableObject {
             try OpenTargetStore.save(openTargets)
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - New File Configuration
+
+    @discardableResult
+    func updateNewFileConfig(_ change: (inout NewFileConfiguration) -> Void) -> Bool {
+        let previous = newFileConfig
+        change(&newFileConfig)
+        do {
+            try newFileConfig.save()
+            errorMessage = nil
+            return true
+        } catch {
+            newFileConfig = previous
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func moveNewFileType(_ index: Int, by offset: Int) {
+        let destination = index + offset
+        guard newFileConfig.types.indices.contains(index),
+              newFileConfig.types.indices.contains(destination)
+        else { return }
+        updateNewFileConfig { $0.types.swapAt(index, destination) }
+    }
+
+    func saveNewFileType(_ updated: NewFileType) -> Bool {
+        updateNewFileConfig { config in
+            if let idx = config.types.firstIndex(where: { $0.id == updated.id }) {
+                config.types[idx] = updated
+            } else {
+                config.types.append(updated)
+            }
         }
     }
 
