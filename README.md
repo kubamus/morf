@@ -6,7 +6,14 @@ A small SwiftUI background app with a native Finder Sync extension. Requires **m
 - Right-click a directory → opens that directory.
 - Right-click a file → opens its parent directory, without executing the file.
 - Select several items → opens each distinct containing directory once.
+- Right-click images, videos, audio files, or documents → **Convert to** offers one-click conversion right alongside the original files (without overwriting existing files):
+  - **Images** (`png`, `jpg`/`jpeg`, `webp`, `heic`/`heif`, `tiff`, `bmp`, `gif`, `ico`, `avif`, `jp2`) → PNG, JPEG, WebP, HEIC, TIFF, GIF, PDF
+  - **Videos** (`mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `flv`, `wmv`, `ts`, `mts`, `mpg`, `3gp`, `ogv`) → MP4 (H.264), MOV, WebM, MKV, GIF, plus audio extraction to MP3, M4A, WAV
+  - **Audio** (`mp3`, `m4a`, `wav`, `flac`, `aac`, `ogg`, `opus`, `aiff`, `wma`, `caf`, `alac`) → MP3, M4A (AAC), WAV, FLAC, OGG, AIFF
+  - **Documents** (`docx`, `doc`, `rtf`, `odt`, `html`, `txt`, `webarchive`) → DOCX, RTF, HTML, Plain Text (TXT), ODT
 - Starts at login by default after the first launch. No Dock or menu bar icon, polling, network requests, or background shell processes.
+
+Images, documents, and native macOS media formats convert immediately using built-in macOS frameworks (`ImageIO`, `AVFoundation`, `afconvert`, `textutil`). If `ffmpeg` is installed (e.g. `brew install ffmpeg`), musfixes automatically uses it for full video, audio, animated GIF, and WebP conversion support.
 
 Ghostty receives native folder-open events and follows its `macos-dock-drop-behavior` setting (new window by default; new tab if configured). Works whether Ghostty is already running or closed. Mounted external disks and network volumes are included. Finder virtual views such as Recents, search results, and Trash may not offer the background action; select a real item instead.
 

@@ -6,8 +6,11 @@ import OSLog
 final class FinderSync: FIFinderSync {
     private let logger = Logger(subsystem: "com.musfixes.OpenInGhostty.FinderExtension", category: "Finder")
     private var contextualURLs: [URL] = []
-    private lazy var menuIcon: NSImage? = {
-        guard let symbol = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil) else { return nil }
+    private lazy var menuIcon: NSImage? = Self.makeMenuIcon(systemSymbolName: "terminal")
+    private lazy var convertMenuIcon: NSImage? = Self.makeMenuIcon(systemSymbolName: "arrow.triangle.2.circlepath")
+
+    private static func makeMenuIcon(systemSymbolName: String) -> NSImage? {
+        guard let symbol = NSImage(systemSymbolName: systemSymbolName, accessibilityDescription: nil) else { return nil }
         // Finder flattens extension menu images across its process boundary,
         // losing the SF Symbol's adaptive template rendering. Bake in a neutral
         // gray, like Finder's other contextual-menu icons, before handing it off.
@@ -19,7 +22,7 @@ final class FinderSync: FIFinderSync {
         }
         image.isTemplate = false
         return image
-    }()
+    }
 
     override init() {
         super.init()
@@ -60,11 +63,43 @@ final class FinderSync: FIFinderSync {
         // survive that handoff. Keep the captured context in the extension.
         contextualURLs = urls
         menu.addItem(item)
+
+        if menuKind == .contextualMenuForItems, let groups = ConversionMenuPlan.menuGroups(for: urls) {
+            let convertItem = NSMenuItem(title: "Convert to", action: nil, keyEquivalent: "")
+            convertItem.image = convertMenuIcon
+            let submenu = NSMenu(title: "Convert to")
+            for (groupIndex, group) in groups.enumerated() {
+                if groupIndex > 0 {
+                    submenu.addItem(.separator())
+                }
+                for option in group {
+                    let optionItem = NSMenuItem(title: option.title, action: #selector(convertSelection(_:)), keyEquivalent: "")
+                    optionItem.target = self
+                    optionItem.tag = option.format.menuTag
+                    submenu.addItem(optionItem)
+                }
+            }
+            convertItem.submenu = submenu
+            menu.addItem(convertItem)
+        }
+
         return menu
     }
 
     @objc private func openInGhostty(_ sender: NSMenuItem) {
         guard let request = OpenRequest.url(for: contextualURLs) else { return }
+        forwardToHost(request)
+    }
+
+    @objc private func convertSelection(_ sender: NSMenuItem) {
+        guard let format = ConversionFormat.from(menuTag: sender.tag)
+            ?? ConversionFormat.from(menuTitle: sender.title),
+              let request = ConvertRequest.url(for: contextualURLs, format: format)
+        else { return }
+        forwardToHost(request)
+    }
+
+    private func forwardToHost(_ request: URL) {
         // The containing application is three levels above Contents/PlugIns/*.appex.
         let host = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let configuration = NSWorkspace.OpenConfiguration()

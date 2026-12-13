@@ -8,6 +8,7 @@ final class AppModel: ObservableObject {
     static let shared = AppModel()
     @Published var finderEnabled = false
     @Published var ghosttyInstalled = false
+    @Published var ffmpegInstalled = false
     @Published var loginStatus = SMAppService.mainApp.status
     @Published var errorMessage: String?
 
@@ -16,6 +17,7 @@ final class AppModel: ObservableObject {
     func refresh() {
         finderEnabled = FIFinderSyncController.isExtensionEnabled
         ghosttyInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.mitchellh.ghostty") != nil
+        ffmpegInstalled = ToolLocator.ffmpegURL != nil
         loginStatus = SMAppService.mainApp.status
     }
 

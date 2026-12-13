@@ -28,7 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            if let paths = OpenRequest.paths(from: url) { open(paths) }
+            if let paths = OpenRequest.paths(from: url) {
+                open(paths)
+            } else if let conversion = ConvertRequest.parse(from: url) {
+                ConversionCoordinator.shared.convert(conversion.urls, to: conversion.format)
+            }
         }
     }
 
