@@ -5,8 +5,8 @@
     <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleName</key><string>musfixes</string>
-    <key>CFBundleDisplayName</key><string>musfixes</string>
+    <key>CFBundleName</key><string>morf</string>
+    <key>CFBundleDisplayName</key><string>morf</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0.0</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -15,7 +15,7 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>CFBundleURLTypes</key><array><dict>
         <key>CFBundleURLName</key><string>com.musfixes.OpenInGhostty.open</string>
-        <key>CFBundleURLSchemes</key><array><string>open-in-ghostty</string></array>
+        <key>CFBundleURLSchemes</key><array><string>morf</string><string>open-in-ghostty</string></array>
         <key>CFBundleTypeRole</key><string>Viewer</string>
     </dict></array>
 </dict></plist>

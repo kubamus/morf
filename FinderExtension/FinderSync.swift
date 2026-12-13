@@ -6,10 +6,11 @@ import OSLog
 final class FinderSync: FIFinderSync {
     private let logger = Logger(subsystem: "com.musfixes.OpenInGhostty.FinderExtension", category: "Finder")
     private var contextualURLs: [URL] = []
-    private lazy var menuIcon: NSImage? = Self.makeMenuIcon(systemSymbolName: "terminal")
-    private lazy var convertMenuIcon: NSImage? = Self.makeMenuIcon(systemSymbolName: "arrow.triangle.2.circlepath")
+    private var contextualTargets: [OpenTarget] = []
+    private var iconCache: [String: NSImage] = [:]
 
-    private static func makeMenuIcon(systemSymbolName: String) -> NSImage? {
+    private func menuIcon(systemSymbolName: String) -> NSImage? {
+        if let cached = iconCache[systemSymbolName] { return cached }
         guard let symbol = NSImage(systemSymbolName: systemSymbolName, accessibilityDescription: nil) else { return nil }
         // Finder flattens extension menu images across its process boundary,
         // losing the SF Symbol's adaptive template rendering. Bake in a neutral
@@ -21,6 +22,7 @@ final class FinderSync: FIFinderSync {
             return true
         }
         image.isTemplate = false
+        iconCache[systemSymbolName] = image
         return image
     }
 
@@ -55,18 +57,44 @@ final class FinderSync: FIFinderSync {
             return nil
         }
         guard !urls.isEmpty else { return nil }
-        let menu = NSMenu()
-        let item = NSMenuItem(title: "Open in Ghostty", action: #selector(openInGhostty(_:)), keyEquivalent: "")
-        item.target = self
-        item.image = menuIcon
+
+        let enabledTargets = OpenTargetStore.load().filter(\.isEnabled)
+        let convertGroups = menuKind == .contextualMenuForItems ? ConversionMenuPlan.menuGroups(for: urls) : nil
+        guard !enabledTargets.isEmpty || convertGroups != nil else { return nil }
+
         // Finder proxies NSMenuItems across processes; representedObject does not
         // survive that handoff. Keep the captured context in the extension.
         contextualURLs = urls
-        menu.addItem(item)
+        contextualTargets = enabledTargets
 
-        if menuKind == .contextualMenuForItems, let groups = ConversionMenuPlan.menuGroups(for: urls) {
+        let menu = NSMenu()
+
+        if enabledTargets.count <= 3 {
+            for (index, target) in enabledTargets.enumerated() {
+                let item = NSMenuItem(title: target.menuTitle, action: #selector(openInTarget(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = index + 1
+                item.image = menuIcon(systemSymbolName: target.menuSymbolName)
+                menu.addItem(item)
+            }
+        } else {
+            let openInItem = NSMenuItem(title: "Open in", action: nil, keyEquivalent: "")
+            openInItem.image = menuIcon(systemSymbolName: "arrow.up.forward.app")
+            let submenu = NSMenu(title: "Open in")
+            for (index, target) in enabledTargets.enumerated() {
+                let item = NSMenuItem(title: target.name, action: #selector(openInTarget(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = index + 1
+                item.image = menuIcon(systemSymbolName: target.menuSymbolName)
+                submenu.addItem(item)
+            }
+            openInItem.submenu = submenu
+            menu.addItem(openInItem)
+        }
+
+        if let groups = convertGroups {
             let convertItem = NSMenuItem(title: "Convert to", action: nil, keyEquivalent: "")
-            convertItem.image = convertMenuIcon
+            convertItem.image = menuIcon(systemSymbolName: "arrow.triangle.2.circlepath")
             let submenu = NSMenu(title: "Convert to")
             for (groupIndex, group) in groups.enumerated() {
                 if groupIndex > 0 {
@@ -86,8 +114,14 @@ final class FinderSync: FIFinderSync {
         return menu
     }
 
-    @objc private func openInGhostty(_ sender: NSMenuItem) {
-        guard let request = OpenRequest.url(for: contextualURLs) else { return }
+    @objc private func openInTarget(_ sender: NSMenuItem) {
+        let target: OpenTarget?
+        if sender.tag > 0, contextualTargets.indices.contains(sender.tag - 1) {
+            target = contextualTargets[sender.tag - 1]
+        } else {
+            target = contextualTargets.first { $0.menuTitle == sender.title || $0.name == sender.title }
+        }
+        guard let request = OpenRequest.url(for: contextualURLs, targetID: target?.id) else { return }
         forwardToHost(request)
     }
 

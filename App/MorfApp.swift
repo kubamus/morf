@@ -1,0 +1,124 @@
+import AppKit
+import SwiftUI
+
+@main
+struct MorfApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var settingsWindow: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        OpenTargetStore.syncToExtensionContainer()
+
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "hasLaunched") {
+            defaults.set(true, forKey: "hasLaunched")
+            AppModel.shared.setLaunchAtLogin(true)
+            showSettings()
+        }
+        AppModel.shared.updateLoginRegistrationForCurrentLocation()
+        AppModel.shared.syncCutPasteController()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if let openRequest = OpenRequest.parse(from: url) {
+                open(openRequest.urls, targetID: openRequest.targetID)
+            } else if let conversion = ConvertRequest.parse(from: url) {
+                ConversionCoordinator.shared.convert(conversion.urls, to: conversion.format)
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return false
+    }
+
+    func showSettings() {
+        if settingsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            window.title = "morf"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindow = window
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    func open(_ urls: [URL], targetID: UUID?) {
+        Task {
+            let target = resolveTarget(id: targetID)
+            do {
+                guard let appURL = resolveApplicationURL(for: target) else {
+                    throw LaunchError.appMissing(target.name)
+                }
+
+                switch target.mode {
+                case .directory:
+                    // Send only resolved directories to terminal apps so scripts are never executed.
+                    let directories = try DirectoryResolver.directories(for: urls)
+                    for directory in directories {
+                        let configuration = NSWorkspace.OpenConfiguration()
+                        configuration.activates = true
+                        try await NSWorkspace.shared.open([directory], withApplicationAt: appURL, configuration: configuration)
+                    }
+                case .selection:
+                    let localURLs = urls.filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
+                    guard !localURLs.isEmpty else {
+                        throw DirectoryResolver.ResolutionError.notLocal
+                    }
+                    let configuration = NSWorkspace.OpenConfiguration()
+                    configuration.activates = true
+                    try await NSWorkspace.shared.open(localURLs, withApplicationAt: appURL, configuration: configuration)
+                }
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t open \(target.name)"
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: "OK")
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
+    }
+
+    private func resolveTarget(id: UUID?) -> OpenTarget {
+        let targets = OpenTargetStore.load()
+        if let id, let match = targets.first(where: { $0.id == id }) {
+            return match
+        }
+        return targets.first(where: \.isEnabled) ?? .ghosttyDefault
+    }
+
+    private func resolveApplicationURL(for target: OpenTarget) -> URL? {
+        if !target.appPath.isEmpty, FileManager.default.fileExists(atPath: target.appPath) {
+            return URL(fileURLWithPath: target.appPath)
+        }
+        if let bundleID = target.bundleIdentifier {
+            return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        }
+        return nil
+    }
+
+    enum LaunchError: LocalizedError {
+        case appMissing(String)
+        var errorDescription: String? {
+            switch self {
+            case .appMissing(let name):
+                return "Install \(name) in Applications or update its path in morf settings, then try again."
+            }
+        }
+    }
+}

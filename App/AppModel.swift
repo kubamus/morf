@@ -2,23 +2,40 @@ import AppKit
 import FinderSync
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
+
+    private static let cutPasteDefaultsKey = "cutPasteEnabled"
+
     @Published var finderEnabled = false
-    @Published var ghosttyInstalled = false
+    @Published var accessibilityGranted = false
+    @Published var cutPasteEnabled: Bool
     @Published var ffmpegInstalled = false
     @Published var loginStatus = SMAppService.mainApp.status
+    @Published var openTargets: [OpenTarget]
     @Published var errorMessage: String?
 
     var launchAtLogin: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
 
+    private init() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Self.cutPasteDefaultsKey) == nil {
+            defaults.set(true, forKey: Self.cutPasteDefaultsKey)
+        }
+        self.cutPasteEnabled = defaults.bool(forKey: Self.cutPasteDefaultsKey)
+        self.openTargets = OpenTargetStore.load()
+    }
+
     func refresh() {
         finderEnabled = FIFinderSyncController.isExtensionEnabled
-        ghosttyInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.mitchellh.ghostty") != nil
+        accessibilityGranted = FinderCutPasteController.isAccessibilityTrusted
         ffmpegInstalled = ToolLocator.ffmpegURL != nil
         loginStatus = SMAppService.mainApp.status
+        openTargets = OpenTargetStore.load()
+        syncCutPasteController()
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -34,6 +51,130 @@ final class AppModel: ObservableObject {
 
     func enableFinderExtension() {
         FIFinderSyncController.showExtensionManagementInterface()
+    }
+
+    func setCutPasteEnabled(_ enabled: Bool) {
+        cutPasteEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.cutPasteDefaultsKey)
+        if enabled && !FinderCutPasteController.isAccessibilityTrusted {
+            FinderCutPasteController.promptAccessibilityPermission()
+        }
+        syncCutPasteController()
+    }
+
+    func requestAccessibility() {
+        FinderCutPasteController.promptAccessibilityPermission()
+        FinderCutPasteController.openAccessibilitySettings()
+    }
+
+    func syncCutPasteController() {
+        accessibilityGranted = FinderCutPasteController.isAccessibilityTrusted
+        if cutPasteEnabled && accessibilityGranted {
+            _ = FinderCutPasteController.shared.start()
+        } else {
+            FinderCutPasteController.shared.stop()
+        }
+    }
+
+    // MARK: - Open in Targets
+
+    func availableInstalledPresets() -> [(preset: OpenTarget.Preset, appURL: URL)] {
+        let existingBundleIDs = Set(openTargets.compactMap(\.bundleIdentifier))
+        let existingPaths = Set(openTargets.map(\.appPath))
+        return OpenTarget.popularPresets.compactMap { preset in
+            guard !existingBundleIDs.contains(preset.bundleIdentifier),
+                  let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: preset.bundleIdentifier),
+                  !existingPaths.contains(appURL.path)
+            else { return nil }
+            return (preset, appURL)
+        }
+    }
+
+    func addPreset(_ preset: OpenTarget.Preset, appURL: URL) {
+        let target = OpenTarget(
+            name: preset.name,
+            appPath: appURL.path,
+            bundleIdentifier: preset.bundleIdentifier,
+            mode: preset.mode,
+            isEnabled: true
+        )
+        openTargets.append(target)
+        saveOpenTargets()
+    }
+
+    func addTargetFromPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Application"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+
+        guard panel.runModal() == .OK, let appURL = panel.url else { return }
+        let bundle = Bundle(url: appURL)
+        let bundleID = bundle?.bundleIdentifier
+        let displayName = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? appURL.deletingPathExtension().lastPathComponent
+        let mode = OpenTarget.recommendedMode(bundleIdentifier: bundleID, name: displayName)
+
+        let target = OpenTarget(
+            name: displayName,
+            appPath: appURL.path,
+            bundleIdentifier: bundleID,
+            mode: mode,
+            isEnabled: true
+        )
+        openTargets.append(target)
+        saveOpenTargets()
+    }
+
+    func setTargetEnabled(id: UUID, enabled: Bool) {
+        guard let idx = openTargets.firstIndex(where: { $0.id == id }) else { return }
+        openTargets[idx].isEnabled = enabled
+        saveOpenTargets()
+    }
+
+    func setTargetMode(id: UUID, mode: OpenTarget.TargetMode) {
+        guard let idx = openTargets.firstIndex(where: { $0.id == id }) else { return }
+        openTargets[idx].mode = mode
+        saveOpenTargets()
+    }
+
+    func moveTarget(id: UUID, offset: Int) {
+        guard let idx = openTargets.firstIndex(where: { $0.id == id }) else { return }
+        let newIndex = idx + offset
+        guard openTargets.indices.contains(newIndex) else { return }
+        let item = openTargets.remove(at: idx)
+        openTargets.insert(item, at: newIndex)
+        saveOpenTargets()
+    }
+
+    func removeTarget(id: UUID) {
+        openTargets.removeAll { $0.id == id }
+        saveOpenTargets()
+    }
+
+    func icon(for target: OpenTarget) -> NSImage {
+        if FileManager.default.fileExists(atPath: target.appPath) {
+            return NSWorkspace.shared.icon(forFile: target.appPath)
+        }
+        if let id = target.bundleIdentifier,
+           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+        {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
+        return NSWorkspace.shared.icon(for: .application)
+    }
+
+    private func saveOpenTargets() {
+        errorMessage = nil
+        do {
+            try OpenTargetStore.save(openTargets)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     /// A renamed/moved app needs its login item to point at the new bundle path.

@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
-@testable import GhosttyFinderCore
+@testable import MorfCore
 
 final class ConversionTests: XCTestCase {
     func testFileCategoryDetection() {

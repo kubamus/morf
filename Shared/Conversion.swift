@@ -191,7 +191,8 @@ enum ConvertRequest {
 
     static func parse(from url: URL) -> Payload? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme == scheme, components.host == host,
+              let scheme = components.scheme, OpenRequest.acceptedSchemes.contains(scheme),
+              components.host == host,
               let items = components.queryItems, !items.isEmpty
         else { return nil }
 

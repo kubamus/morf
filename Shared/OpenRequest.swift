@@ -1,24 +1,59 @@
 import Foundation
 
 enum OpenRequest {
-    static let scheme = "open-in-ghostty"
+    static let scheme = "morf"
+    static let acceptedSchemes: Set<String> = ["morf", "open-in-ghostty"]
 
-    static func url(for urls: [URL]) -> URL? {
+    struct Payload: Sendable, Equatable {
+        let targetID: UUID?
+        let urls: [URL]
+    }
+
+    static func url(for urls: [URL], targetID: UUID? = nil) -> URL? {
         guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return nil }
         var components = URLComponents()
         components.scheme = scheme
         components.host = "open"
-        components.queryItems = urls.map { URLQueryItem(name: "path", value: $0.path) }
+        var items: [URLQueryItem] = []
+        if let targetID {
+            items.append(URLQueryItem(name: "target", value: targetID.uuidString))
+        }
+        items.append(contentsOf: urls.map { URLQueryItem(name: "path", value: $0.path) })
+        components.queryItems = items
         return components.url
     }
 
-    static func paths(from url: URL) -> [URL]? {
+    static func parse(from url: URL) -> Payload? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme == scheme, components.host == "open",
-              let items = components.queryItems, !items.isEmpty,
-              items.allSatisfy({ $0.name == "path" && $0.value?.hasPrefix("/") == true })
+              let scheme = components.scheme, acceptedSchemes.contains(scheme),
+              components.host == "open",
+              let items = components.queryItems, !items.isEmpty
         else { return nil }
-        return items.compactMap(\.value).map { URL(fileURLWithPath: $0) }
+
+        var targetID: UUID?
+        var paths: [URL] = []
+
+        for item in items {
+            switch item.name {
+            case "target":
+                guard targetID == nil, let raw = item.value, let parsed = UUID(uuidString: raw) else {
+                    return nil
+                }
+                targetID = parsed
+            case "path":
+                guard let value = item.value, value.hasPrefix("/") else { return nil }
+                paths.append(URL(fileURLWithPath: value))
+            default:
+                return nil
+            }
+        }
+
+        guard !paths.isEmpty else { return nil }
+        return Payload(targetID: targetID, urls: paths)
+    }
+
+    static func paths(from url: URL) -> [URL]? {
+        parse(from: url)?.urls
     }
 }
 
