@@ -13,6 +13,7 @@ final class FinderSync: FIFinderSync {
     private var contextualURLs: [URL] = []
     private var contextualTargets: [OpenTarget] = []
     private var contextualCustomActions: [CustomAction] = []
+    private var contextualImageActions: [ImageAction] = []
     private var newFileSnapshots: [[Int: NewFileMenuAction]] = []
     private var nextNewFileTag = 1_000
     private var iconCache: [String: NSImage] = [:]
@@ -84,6 +85,8 @@ final class FinderSync: FIFinderSync {
         let newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
         let enabledNewFiles = newFileConfig.enabledTypes
         let convertGroups = menuKind == .contextualMenuForItems ? ConversionMenuPlan.menuGroups(for: urls) : nil
+        let isImageSelection = menuKind == .contextualMenuForItems
+            && urls.allSatisfy { FileCategory.category(for: $0) == .image }
 
         // Finder proxies NSMenuItems across processes; representedObject does not
         // survive that handoff. Keep the captured context in the extension.
@@ -92,6 +95,7 @@ final class FinderSync: FIFinderSync {
 
         let menu = NSMenu()
         var matchedCustomActions: [CustomAction] = []
+        var matchedImageActions: [ImageAction] = []
 
         for entry in menuConfig.entries where entry.isEnabled {
             switch entry.kind {
@@ -148,8 +152,43 @@ final class FinderSync: FIFinderSync {
                             submenu.addItem(optionItem)
                         }
                     }
+                    submenu.addItem(.separator())
+                    let customOptionsItem = NSMenuItem(title: "Convert with Options…", action: #selector(openConvertOptions(_:)), keyEquivalent: "")
+                    customOptionsItem.target = self
+                    submenu.addItem(customOptionsItem)
+                    let prefsItem = NSMenuItem(title: "Defaults…", action: #selector(openConvertSettings(_:)), keyEquivalent: "")
+                    prefsItem.target = self
+                    submenu.addItem(prefsItem)
                     convertItem.submenu = submenu
                     menu.addItem(convertItem)
+                }
+
+            case .builtIn(.imageTools):
+                if isImageSelection {
+                    let toolsItem = NSMenuItem(title: "Image Tools", action: nil, keyEquivalent: "")
+                    toolsItem.image = menuIcon(systemSymbolName: BuiltInContextMenuAction.imageTools.symbolName)
+                    let submenu = NSMenu(title: "Image Tools")
+
+                    let resizeItem = NSMenuItem(title: "Resize…", action: #selector(openResizeDialog(_:)), keyEquivalent: "")
+                    resizeItem.target = self
+                    submenu.addItem(resizeItem)
+
+                    let compressItem = NSMenuItem(title: "Compress…", action: #selector(openCompressDialog(_:)), keyEquivalent: "")
+                    compressItem.target = self
+                    submenu.addItem(compressItem)
+
+                    matchedImageActions.append(.stripMetadata)
+                    let stripItem = NSMenuItem(title: "Strip Metadata", action: #selector(runImageAction(_:)), keyEquivalent: "")
+                    stripItem.target = self
+                    stripItem.tag = matchedImageActions.count
+                    submenu.addItem(stripItem)
+
+                    submenu.addItem(.separator())
+                    let prefsItem = NSMenuItem(title: "Defaults…", action: #selector(openConvertSettings(_:)), keyEquivalent: "")
+                    prefsItem.target = self
+                    submenu.addItem(prefsItem)
+                    toolsItem.submenu = submenu
+                    menu.addItem(toolsItem)
                 }
 
             case .custom(let actionID):
@@ -166,6 +205,7 @@ final class FinderSync: FIFinderSync {
         }
 
         contextualCustomActions = matchedCustomActions
+        contextualImageActions = matchedImageActions
         return menu.items.isEmpty ? nil : menu
     }
 
@@ -269,8 +309,47 @@ final class FinderSync: FIFinderSync {
 
     @objc private func convertSelection(_ sender: NSMenuItem) {
         guard let format = ConversionFormat.from(menuTag: sender.tag)
-            ?? ConversionFormat.from(menuTitle: sender.title),
-              let request = ConvertRequest.url(for: contextualURLs, format: format)
+            ?? ConversionFormat.from(menuTitle: sender.title)
+        else { return }
+
+        if ConversionPreferences.load().alwaysPromptConvertOptions {
+            guard let request = ConvertRequest.optionsURL(for: contextualURLs, format: format) else { return }
+            forwardToHost(request, activates: true)
+        } else {
+            guard let request = ConvertRequest.url(for: contextualURLs, format: format) else { return }
+            forwardToHost(request)
+        }
+    }
+
+    @objc private func openConvertOptions(_ sender: NSMenuItem) {
+        guard let request = ConvertRequest.optionsURL(for: contextualURLs) else { return }
+        forwardToHost(request, activates: true)
+    }
+
+    @objc private func openResizeDialog(_ sender: NSMenuItem) {
+        guard let request = ImageDialogRequest.url(for: contextualURLs, kind: .resize) else { return }
+        forwardToHost(request, activates: true)
+    }
+
+    @objc private func openCompressDialog(_ sender: NSMenuItem) {
+        guard let request = ImageDialogRequest.url(for: contextualURLs, kind: .compress) else { return }
+        forwardToHost(request, activates: true)
+    }
+
+    @objc private func openConvertSettings(_ sender: NSMenuItem) {
+        guard let request = ConvertRequest.settingsURL else { return }
+        forwardToHost(request, activates: true)
+    }
+
+    @objc private func runImageAction(_ sender: NSMenuItem) {
+        let action: ImageAction?
+        if sender.tag > 0, contextualImageActions.indices.contains(sender.tag - 1) {
+            action = contextualImageActions[sender.tag - 1]
+        } else {
+            action = contextualImageActions.first { $0.displayTitle == sender.title }
+        }
+        guard let action,
+              let request = ImageActionRequest.url(for: contextualURLs, action: action)
         else { return }
         forwardToHost(request)
     }

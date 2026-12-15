@@ -36,6 +36,10 @@ struct SettingsView: View {
                         openInTab
                     case .newFile:
                         NewFileSettingsView(model: model)
+                    case .convert:
+                        ConversionSettingsView(model: model)
+                    case .awake:
+                        KeepAwakeSettingsView(model: model)
                     }
 
                     if let message = model.errorMessage {
@@ -57,7 +61,7 @@ struct SettingsView: View {
             }
         }
         .padding(22)
-        .frame(width: 520, height: 580)
+        .frame(width: 560, height: 600)
         .onAppear(perform: model.refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refresh()
@@ -99,12 +103,17 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
+            Toggle(
+                "Show morf in menu bar",
+                isOn: Binding(get: { model.showMenuBarIcon }, set: { model.setShowMenuBarIcon($0) })
+            )
+
             Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
             if model.loginStatus == .requiresApproval {
                 Button("Approve in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
             }
 
-            Text("Runs silently in the background. Open morf from Applications to return to settings. Closing this window keeps the app running.")
+            Text("Closing this window keeps morf running in the background. Use the menu bar icon or open morf from Applications to return to settings.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

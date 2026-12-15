@@ -9,23 +9,28 @@ final class AppModel: ObservableObject {
     static let shared = AppModel()
 
     private static let cutPasteDefaultsKey = "cutPasteEnabled"
+    private static let showMenuBarIconDefaultsKey = "showMenuBarIcon"
 
     enum SettingsTab: String, CaseIterable, Hashable {
         case general = "General"
         case menu = "Menu"
         case openIn = "Open in"
         case newFile = "New File"
+        case convert = "Convert"
+        case awake = "Awake"
     }
 
     @Published var selectedTab: SettingsTab = .general
     @Published var finderEnabled = false
     @Published var accessibilityGranted = false
     @Published var cutPasteEnabled: Bool
+    @Published var showMenuBarIcon: Bool
     @Published var ffmpegInstalled = false
     @Published var loginStatus = SMAppService.mainApp.status
     @Published var openTargets: [OpenTarget]
     @Published var newFileConfig: NewFileConfiguration
     @Published var contextMenuConfig: ContextMenuConfiguration
+    @Published var conversionPreferences: ConversionPreferences
     @Published var errorMessage: String?
 
     var launchAtLogin: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
@@ -35,10 +40,15 @@ final class AppModel: ObservableObject {
         if defaults.object(forKey: Self.cutPasteDefaultsKey) == nil {
             defaults.set(true, forKey: Self.cutPasteDefaultsKey)
         }
+        if defaults.object(forKey: Self.showMenuBarIconDefaultsKey) == nil {
+            defaults.set(true, forKey: Self.showMenuBarIconDefaultsKey)
+        }
         self.cutPasteEnabled = defaults.bool(forKey: Self.cutPasteDefaultsKey)
+        self.showMenuBarIcon = defaults.bool(forKey: Self.showMenuBarIconDefaultsKey)
         self.openTargets = OpenTargetStore.load()
         self.newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
         self.contextMenuConfig = ContextMenuConfiguration.load()
+        self.conversionPreferences = ConversionPreferences.load()
     }
 
     func refresh() {
@@ -49,6 +59,8 @@ final class AppModel: ObservableObject {
         openTargets = OpenTargetStore.load()
         newFileConfig = (try? NewFileConfiguration.load()) ?? NewFileConfiguration()
         contextMenuConfig = ContextMenuConfiguration.load()
+        conversionPreferences = ConversionPreferences.load()
+        KeepAwakeController.shared.reloadConfiguration()
         syncCutPasteController()
     }
 
@@ -65,6 +77,12 @@ final class AppModel: ObservableObject {
 
     func enableFinderExtension() {
         FIFinderSyncController.showExtensionManagementInterface()
+    }
+
+    func setShowMenuBarIcon(_ enabled: Bool) {
+        showMenuBarIcon = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.showMenuBarIconDefaultsKey)
+        MenuBarController.shared.refresh()
     }
 
     func setCutPasteEnabled(_ enabled: Bool) {
@@ -276,6 +294,28 @@ final class AppModel: ObservableObject {
             config.customActions.removeAll { $0.id == id }
             config.entries.removeAll { $0.kind == .custom(id) }
         }
+    }
+
+    // MARK: - Conversion Preferences
+
+    @discardableResult
+    func updateConversionPreferences(_ change: (inout ConversionPreferences) -> Void) -> Bool {
+        let previous = conversionPreferences
+        change(&conversionPreferences)
+        conversionPreferences = conversionPreferences.normalized()
+        do {
+            try conversionPreferences.save()
+            errorMessage = nil
+            return true
+        } catch {
+            conversionPreferences = previous
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func resetConversionPreferences() {
+        updateConversionPreferences { $0 = ConversionPreferences() }
     }
 
     /// A renamed/moved app needs its login item to point at the new bundle path.

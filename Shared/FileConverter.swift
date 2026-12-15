@@ -81,12 +81,14 @@ struct FileConverter: Sendable {
     func convert(
         inputURL: URL,
         to format: ConversionFormat,
-        skipIfAlreadyInFormat: Bool = false
+        skipIfAlreadyInFormat: Bool = false,
+        options: ConversionOptions = ConversionOptions()
     ) async throws -> URL? {
         let outputs = try await convertAll(
             inputURL: inputURL,
             to: format,
-            skipIfAlreadyInFormat: skipIfAlreadyInFormat
+            skipIfAlreadyInFormat: skipIfAlreadyInFormat,
+            options: options
         )
         return outputs.first
     }
@@ -96,7 +98,8 @@ struct FileConverter: Sendable {
     func convertAll(
         inputURL: URL,
         to format: ConversionFormat,
-        skipIfAlreadyInFormat: Bool = false
+        skipIfAlreadyInFormat: Bool = false,
+        options: ConversionOptions = ConversionOptions()
     ) async throws -> [URL] {
         try Task.checkCancellation()
 
@@ -105,7 +108,12 @@ struct FileConverter: Sendable {
             throw ConversionError.directoryNotSupported(inputURL.lastPathComponent)
         }
 
-        if skipIfAlreadyInFormat, format.sourceAliases.contains(inputURL.pathExtension.lowercased()) {
+        if skipIfAlreadyInFormat,
+           options.resize == nil,
+           options.qualityOverride == nil,
+           options.stripMetadataOverride != true,
+           format.sourceAliases.contains(inputURL.pathExtension.lowercased())
+        {
             return []
         }
 
@@ -114,7 +122,7 @@ struct FileConverter: Sendable {
         }
 
         if category == .pdf {
-            return try await convertPDF(from: inputURL, to: format)
+            return try await convertPDF(from: inputURL, to: format, options: options)
         }
 
         let outputURL = OutputPathResolver.uniqueOutputURL(for: inputURL, format: format)
@@ -122,7 +130,7 @@ struct FileConverter: Sendable {
         do {
             switch category {
             case .image:
-                try await convertImage(from: inputURL, to: outputURL, format: format)
+                try await convertImage(from: inputURL, to: outputURL, format: format, options: options)
             case .pdf:
                 break
             case .video:
@@ -144,64 +152,248 @@ struct FileConverter: Sendable {
         return [outputURL]
     }
 
+    /// Applies an image-specific action (compress, strip metadata, or resize) to a single image file,
+    /// saving alongside the original with a descriptive collision-safe suffix.
+    func performImageAction(
+        _ action: ImageAction,
+        on inputURL: URL,
+        preferences: ConversionPreferences = ConversionPreferences()
+    ) async throws -> URL {
+        try Task.checkCancellation()
+
+        let values = try inputURL.resourceValues(forKeys: [.isDirectoryKey])
+        if values.isDirectory == true {
+            throw ConversionError.directoryNotSupported(inputURL.lastPathComponent)
+        }
+
+        guard FileCategory.category(for: inputURL) == .image else {
+            throw ConversionError.unsupportedInput(inputURL.lastPathComponent)
+        }
+
+        let prefs = preferences.normalized()
+        let targetFormat: ConversionFormat
+        let suffix: String
+        let options: ConversionOptions
+
+        switch action {
+        case .compress(let qualityOverride, let formatOverride):
+            targetFormat = formatOverride ?? Self.preferredCompressFormat(for: inputURL)
+            suffix = " (compressed)"
+            options = ConversionOptions(
+                preferences: prefs,
+                qualityOverride: qualityOverride ?? prefs.compressQuality
+            )
+        case .stripMetadata:
+            targetFormat = Self.preferredPreservedImageFormat(for: inputURL)
+            suffix = " (clean)"
+            options = ConversionOptions(
+                preferences: prefs,
+                stripMetadataOverride: true
+            )
+        case .resize(let mode):
+            targetFormat = Self.preferredPreservedImageFormat(for: inputURL)
+            suffix = mode.filenameSuffix
+            options = ConversionOptions(
+                preferences: prefs,
+                resize: mode
+            )
+        }
+
+        let outputURL = OutputPathResolver.uniqueSuffixedOutputURL(
+            for: inputURL,
+            suffix: suffix,
+            fileExtension: targetFormat.fileExtension
+        )
+
+        do {
+            try await convertImage(from: inputURL, to: outputURL, format: targetFormat, options: options)
+        } catch {
+            try? FileManager.default.removeItem(at: outputURL)
+            if error is CancellationError {
+                throw ConversionError.cancelled
+            }
+            throw error
+        }
+
+        try Task.checkCancellation()
+        return outputURL
+    }
+
+    struct ImageInfo: Sendable, Equatable {
+        let width: Int
+        let height: Int
+        let fileSizeBytes: Int64
+    }
+
+    /// Reads oriented pixel dimensions and byte size without decoding full pixel buffers.
+    static func imageInfo(for url: URL) -> ImageInfo? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let rawWidth = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let rawHeight = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
+        else { return nil }
+
+        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+        let swapped = (5...8).contains(orientation)
+        let width = swapped ? rawHeight : rawWidth
+        let height = swapped ? rawWidth : rawHeight
+        let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        return ImageInfo(width: width, height: height, fileSizeBytes: fileSize)
+    }
+
+    /// Estimates the compressed byte size for a single image at the given format and quality.
+    func estimateCompressedSize(
+        inputURL: URL,
+        format: ConversionFormat,
+        quality: Double,
+        stripMetadata: Bool
+    ) async -> Int64? {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("morf-est-\(UUID().uuidString).\(format.fileExtension)")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let options = ConversionOptions(
+            preferences: ConversionPreferences(),
+            qualityOverride: quality,
+            stripMetadataOverride: stripMetadata
+        )
+        do {
+            try await convertImage(from: inputURL, to: tempURL, format: format, options: options)
+            let size = try tempURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            return size.map(Int64.init)
+        } catch {
+            return nil
+        }
+    }
+
+    static func preferredPreservedImageFormat(for inputURL: URL) -> ConversionFormat {
+        switch inputURL.pathExtension.lowercased() {
+        case "jpg", "jpeg": return .jpeg
+        case "png": return .png
+        case "webp": return .webp
+        case "heic", "heif": return .heic
+        case "tiff", "tif": return .tiff
+        case "gif": return .gif
+        default: return .png
+        }
+    }
+
+    static func preferredCompressFormat(for inputURL: URL) -> ConversionFormat {
+        switch inputURL.pathExtension.lowercased() {
+        case "jpg", "jpeg": return .jpeg
+        case "heic", "heif": return .heic
+        case "webp": return .webp
+        default: return .jpeg
+        }
+    }
+
     // MARK: - Images
 
-    private func convertImage(from input: URL, to output: URL, format: ConversionFormat) async throws {
+    private func convertImage(
+        from input: URL,
+        to output: URL,
+        format: ConversionFormat,
+        options: ConversionOptions
+    ) async throws {
         if format == .pdf {
-            try convertImageToPDF(from: input, to: output)
+            try convertImageToPDF(from: input, to: output, options: options)
             return
         }
 
+        let quality = options.effectiveQuality(for: format)
+        let stripMetadata = options.effectiveStripMetadata
+
         if format == .webp {
             if Self.imageIOSupportsWriting("org.webmproject.webp") {
-                if (try? convertImageWithImageIO(from: input, to: output, uti: "org.webmproject.webp", quality: 0.85, flattenAlpha: false)) != nil {
+                if (try? convertImageWithImageIO(
+                    from: input,
+                    to: output,
+                    uti: "org.webmproject.webp",
+                    quality: quality ?? 0.85,
+                    flattenAlpha: false,
+                    resize: options.resize,
+                    stripMetadata: stripMetadata
+                )) != nil {
                     return
                 }
             }
-            if let cwebp = cwebpURL, ["png", "jpg", "jpeg", "tiff", "tif", "webp"].contains(input.pathExtension.lowercased()) {
-                try await runProcess(cwebp, arguments: ["-quiet", "-q", "85", input.path, "-o", output.path])
+
+            let qualityInt = Int(((quality ?? 0.85) * 100).rounded())
+            var sourceForCLI = input
+            var tempPNG: URL?
+            defer {
+                if let tempPNG { try? FileManager.default.removeItem(at: tempPNG) }
+            }
+
+            if options.resize != nil || stripMetadata {
+                let prepared = try loadPreparedCGImage(from: input, resize: options.resize, flattenAlpha: false, alwaysOrient: true)
+                let intermediate = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("morf-img-\(UUID().uuidString).png")
+                try writeCGImage(prepared.image, to: intermediate, uti: UTType.png.identifier, quality: nil)
+                tempPNG = intermediate
+                sourceForCLI = intermediate
+            }
+
+            if let cwebp = cwebpURL, ["png", "jpg", "jpeg", "tiff", "tif", "webp"].contains(sourceForCLI.pathExtension.lowercased()) {
+                var args = ["-quiet", "-q", "\(qualityInt)"]
+                if stripMetadata {
+                    args += ["-metadata", "none"]
+                }
+                args += [sourceForCLI.path, "-o", output.path]
+                try await runProcess(cwebp, arguments: args)
                 return
             }
             if let ffmpeg = ffmpegURL {
-                try await runProcess(ffmpeg, arguments: ["-v", "error", "-y", "-i", input.path, "-quality", "85", output.path])
+                var args = ["-v", "error", "-y", "-i", sourceForCLI.path]
+                if stripMetadata {
+                    args += ["-map_metadata", "-1"]
+                }
+                args += ["-quality", "\(qualityInt)", output.path]
+                try await runProcess(ffmpeg, arguments: args)
                 return
             }
             throw ConversionError.toolRequired(tool: "ffmpeg", format: format)
         }
 
         let uti: String
-        let quality: Double?
         let flattenAlpha: Bool
         switch format {
         case .png:
             uti = UTType.png.identifier
-            quality = nil
             flattenAlpha = false
         case .jpeg:
             uti = UTType.jpeg.identifier
-            quality = 0.90
             flattenAlpha = true
         case .heic:
             uti = UTType.heic.identifier
-            quality = 0.88
             flattenAlpha = false
         case .tiff:
             uti = UTType.tiff.identifier
-            quality = nil
             flattenAlpha = false
         case .gif:
             uti = UTType.gif.identifier
-            quality = nil
             flattenAlpha = false
         default:
             throw ConversionError.unsupportedInput(input.lastPathComponent)
         }
 
         do {
-            try convertImageWithImageIO(from: input, to: output, uti: uti, quality: quality, flattenAlpha: flattenAlpha)
+            try convertImageWithImageIO(
+                from: input,
+                to: output,
+                uti: uti,
+                quality: quality,
+                flattenAlpha: flattenAlpha,
+                resize: options.resize,
+                stripMetadata: stripMetadata
+            )
         } catch {
             if let ffmpeg = ffmpegURL {
-                try await runProcess(ffmpeg, arguments: ["-v", "error", "-y", "-i", input.path, output.path])
+                var args = ["-v", "error", "-y", "-i", input.path]
+                if stripMetadata {
+                    args += ["-map_metadata", "-1"]
+                }
+                args.append(output.path)
+                try await runProcess(ffmpeg, arguments: args)
             } else {
                 throw error
             }
@@ -213,13 +405,18 @@ struct FileConverter: Sendable {
         return types.contains(uti)
     }
 
-    private func convertImageWithImageIO(
+    private struct PreparedImage {
+        let image: CGImage
+        let sourceProperties: [CFString: Any]?
+        let orientationBaked: Bool
+    }
+
+    private func loadPreparedCGImage(
         from input: URL,
-        to output: URL,
-        uti: String,
-        quality: Double?,
-        flattenAlpha: Bool
-    ) throws {
+        resize: ImageResizeMode?,
+        flattenAlpha: Bool,
+        alwaysOrient: Bool
+    ) throws -> PreparedImage {
         guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else {
@@ -227,47 +424,187 @@ struct FileConverter: Sendable {
         }
 
         let sourceProperties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let finalImage = flattenAlpha ? flattenImageOnWhiteIfNeeded(cgImage) : cgImage
+        let orientationValue = (sourceProperties?[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+        let needsOrient = (alwaysOrient || resize != nil) && orientationValue != 1
+
+        var working = needsOrient ? orientImage(cgImage, orientation: orientationValue) : cgImage
+        if let resize {
+            working = resizeImage(working, mode: resize)
+        }
+        if flattenAlpha {
+            working = flattenImageOnWhiteIfNeeded(working)
+        }
+
+        return PreparedImage(
+            image: working,
+            sourceProperties: sourceProperties,
+            orientationBaked: needsOrient || alwaysOrient || resize != nil
+        )
+    }
+
+    private func convertImageWithImageIO(
+        from input: URL,
+        to output: URL,
+        uti: String,
+        quality: Double?,
+        flattenAlpha: Bool,
+        resize: ImageResizeMode?,
+        stripMetadata: Bool
+    ) throws {
+        let prepared = try loadPreparedCGImage(
+            from: input,
+            resize: resize,
+            flattenAlpha: flattenAlpha,
+            alwaysOrient: stripMetadata
+        )
 
         guard let destination = CGImageDestinationCreateWithURL(output as CFURL, uti as CFString, 1, nil) else {
             throw ConversionError.conversionFailed("Could not create \(uti) file for “\(input.lastPathComponent)”.")
         }
 
         var options: [CFString: Any] = [:]
+        if !stripMetadata, let sourceProperties = prepared.sourceProperties {
+            for key in [
+                kCGImagePropertyExifDictionary,
+                kCGImagePropertyTIFFDictionary,
+                kCGImagePropertyGPSDictionary,
+                kCGImagePropertyIPTCDictionary,
+            ] {
+                if var dict = sourceProperties[key] as? [CFString: Any] {
+                    if key == kCGImagePropertyTIFFDictionary && prepared.orientationBaked {
+                        dict.removeValue(forKey: kCGImagePropertyTIFFOrientation)
+                    }
+                    if !dict.isEmpty {
+                        options[key] = dict
+                    }
+                }
+            }
+            if !prepared.orientationBaked, let orientation = sourceProperties[kCGImagePropertyOrientation] {
+                options[kCGImagePropertyOrientation] = orientation
+            }
+        }
         if let quality {
             options[kCGImageDestinationLossyCompressionQuality] = quality
         }
-        if let orientation = sourceProperties?[kCGImagePropertyOrientation] {
-            options[kCGImagePropertyOrientation] = orientation
-        }
 
-        CGImageDestinationAddImage(destination, finalImage, options as CFDictionary)
+        CGImageDestinationAddImage(destination, prepared.image, options.isEmpty ? nil : options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             throw ConversionError.conversionFailed("Failed to write converted image “\(output.lastPathComponent)”.")
         }
     }
 
-    private func convertImageToPDF(from input: URL, to output: URL) throws {
-        guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else {
-            throw ConversionError.conversionFailed("Could not read image “\(input.lastPathComponent)”.")
-        }
+    private func convertImageToPDF(from input: URL, to output: URL, options: ConversionOptions) throws {
+        let prepared = try loadPreparedCGImage(
+            from: input,
+            resize: options.resize,
+            flattenAlpha: false,
+            alwaysOrient: true
+        )
 
-        var mediaBox = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+        var mediaBox = CGRect(x: 0, y: 0, width: prepared.image.width, height: prepared.image.height)
         guard let pdfContext = CGContext(output as CFURL, mediaBox: &mediaBox, nil) else {
             throw ConversionError.conversionFailed("Could not create PDF for “\(input.lastPathComponent)”.")
         }
         pdfContext.beginPDFPage(nil)
-        pdfContext.draw(cgImage, in: mediaBox)
+        pdfContext.draw(prepared.image, in: mediaBox)
         pdfContext.endPDFPage()
         pdfContext.closePDF()
     }
 
-    private func flattenImageOnWhiteIfNeeded(_ image: CGImage) -> CGImage {
+    private func orientImage(_ image: CGImage, orientation: UInt32) -> CGImage {
+        guard (2...8).contains(orientation) else { return image }
+
+        let width = image.width
+        let height = image.height
+        let swapDimensions = (5...8).contains(orientation)
+        let outWidth = swapDimensions ? height : width
+        let outHeight = swapDimensions ? width : height
+
+        let colorSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo: UInt32 = Self.hasAlpha(image)
+            ? CGImageAlphaInfo.premultipliedLast.rawValue
+            : CGImageAlphaInfo.noneSkipLast.rawValue
+
+        guard let context = CGContext(
+            data: nil,
+            width: outWidth,
+            height: outHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return image
+        }
+
+        let w = CGFloat(width)
+        let h = CGFloat(height)
+        switch orientation {
+        case 2:
+            context.translateBy(x: w, y: 0)
+            context.scaleBy(x: -1, y: 1)
+        case 3:
+            context.translateBy(x: w, y: h)
+            context.rotate(by: .pi)
+        case 4:
+            context.translateBy(x: 0, y: h)
+            context.scaleBy(x: 1, y: -1)
+        case 5:
+            context.translateBy(x: h, y: w)
+            context.scaleBy(x: -1, y: 1)
+            context.rotate(by: -.pi / 2)
+        case 6:
+            context.translateBy(x: 0, y: w)
+            context.rotate(by: -.pi / 2)
+        case 7:
+            context.scaleBy(x: -1, y: 1)
+            context.rotate(by: .pi / 2)
+        case 8:
+            context.translateBy(x: h, y: 0)
+            context.rotate(by: .pi / 2)
+        default:
+            break
+        }
+
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return context.makeImage() ?? image
+    }
+
+    private func resizeImage(_ image: CGImage, mode: ImageResizeMode) -> CGImage {
+        let target = mode.targetSize(forWidth: image.width, height: image.height)
+        guard target.width != image.width || target.height != image.height else {
+            return image
+        }
+
+        let colorSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo: UInt32 = Self.hasAlpha(image)
+            ? CGImageAlphaInfo.premultipliedLast.rawValue
+            : CGImageAlphaInfo.noneSkipLast.rawValue
+
+        guard let context = CGContext(
+            data: nil,
+            width: target.width,
+            height: target.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return image
+        }
+
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: target.width, height: target.height))
+        return context.makeImage() ?? image
+    }
+
+    private static func hasAlpha(_ image: CGImage) -> Bool {
         let alpha = image.alphaInfo
-        let hasAlpha = alpha == .first || alpha == .last || alpha == .premultipliedFirst || alpha == .premultipliedLast
-        guard hasAlpha else { return image }
+        return alpha == .first || alpha == .last || alpha == .premultipliedFirst || alpha == .premultipliedLast
+    }
+
+    private func flattenImageOnWhiteIfNeeded(_ image: CGImage) -> CGImage {
+        guard Self.hasAlpha(image) else { return image }
 
         let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
@@ -290,7 +627,7 @@ struct FileConverter: Sendable {
 
     // MARK: - PDF to Image
 
-    private func convertPDF(from input: URL, to format: ConversionFormat) async throws -> [URL] {
+    private func convertPDF(from input: URL, to format: ConversionFormat, options: ConversionOptions) async throws -> [URL] {
         guard [.png, .jpeg, .webp, .heic, .tiff].contains(format) else {
             throw ConversionError.unsupportedInput(input.lastPathComponent)
         }
@@ -310,9 +647,14 @@ struct FileConverter: Sendable {
                     throw ConversionError.conversionFailed("Could not read page \(pageNumber) of “\(input.lastPathComponent)”.")
                 }
 
-                let cgImage = try renderPDFPage(page, sourceName: input.lastPathComponent, pageNumber: pageNumber)
+                let cgImage = try renderPDFPage(
+                    page,
+                    sourceName: input.lastPathComponent,
+                    pageNumber: pageNumber,
+                    scale: options.preferences.pdfScale
+                )
                 let outputURL = outputURLs[pageNumber - 1]
-                try await writeRenderedImage(cgImage, to: outputURL, format: format)
+                try await writeRenderedImage(cgImage, to: outputURL, format: format, options: options)
                 createdURLs.append(outputURL)
             }
         } catch {
@@ -329,7 +671,7 @@ struct FileConverter: Sendable {
         return createdURLs
     }
 
-    private func renderPDFPage(_ page: CGPDFPage, sourceName: String, pageNumber: Int) throws -> CGImage {
+    private func renderPDFPage(_ page: CGPDFPage, sourceName: String, pageNumber: Int, scale desiredScale: CGFloat) throws -> CGImage {
         let rawBox = page.getBoxRect(.cropBox)
         let box = rawBox.isEmpty ? page.getBoxRect(.mediaBox) : rawBox
         guard box.width > 0, box.height > 0 else {
@@ -341,11 +683,10 @@ struct FileConverter: Sendable {
             ? CGSize(width: box.height, height: box.width)
             : box.size
 
-        // Render at 2x (144 DPI) for crisp text, capping maximum dimension to avoid excessive memory usage.
-        let defaultScale: CGFloat = 2.0
+        // Render at the configured DPI (default 144 DPI / 2x), capping maximum dimension to avoid excessive memory usage.
         let maxDimension: CGFloat = 8192
         let longestSide = max(rotatedSize.width, rotatedSize.height)
-        let scale = min(defaultScale, maxDimension / longestSide)
+        let scale = min(max(desiredScale, 1.0), maxDimension / longestSide)
 
         let pixelWidth = max(1, Int((rotatedSize.width * scale).rounded()))
         let pixelHeight = max(1, Int((rotatedSize.height * scale).rounded()))
@@ -378,10 +719,18 @@ struct FileConverter: Sendable {
         return image
     }
 
-    private func writeRenderedImage(_ image: CGImage, to output: URL, format: ConversionFormat) async throws {
+    private func writeRenderedImage(
+        _ image: CGImage,
+        to output: URL,
+        format: ConversionFormat,
+        options: ConversionOptions
+    ) async throws {
+        let quality = options.effectiveQuality(for: format)
+
         if format == .webp {
+            let webpQuality = quality ?? 0.85
             if Self.imageIOSupportsWriting("org.webmproject.webp") {
-                if (try? writeCGImage(image, to: output, uti: "org.webmproject.webp", quality: 0.85)) != nil {
+                if (try? writeCGImage(image, to: output, uti: "org.webmproject.webp", quality: webpQuality)) != nil {
                     return
                 }
             }
@@ -390,32 +739,28 @@ struct FileConverter: Sendable {
             defer { try? FileManager.default.removeItem(at: tempPNG) }
             try writeCGImage(image, to: tempPNG, uti: UTType.png.identifier, quality: nil)
 
+            let qualityInt = Int((webpQuality * 100).rounded())
             if let cwebp = cwebpURL {
-                try await runProcess(cwebp, arguments: ["-quiet", "-q", "85", tempPNG.path, "-o", output.path])
+                try await runProcess(cwebp, arguments: ["-quiet", "-q", "\(qualityInt)", tempPNG.path, "-o", output.path])
                 return
             }
             if let ffmpeg = ffmpegURL {
-                try await runProcess(ffmpeg, arguments: ["-v", "error", "-y", "-i", tempPNG.path, "-quality", "85", output.path])
+                try await runProcess(ffmpeg, arguments: ["-v", "error", "-y", "-i", tempPNG.path, "-quality", "\(qualityInt)", output.path])
                 return
             }
             throw ConversionError.toolRequired(tool: "ffmpeg", format: .webp)
         }
 
         let uti: String
-        let quality: Double?
         switch format {
         case .png:
             uti = UTType.png.identifier
-            quality = nil
         case .jpeg:
             uti = UTType.jpeg.identifier
-            quality = 0.90
         case .heic:
             uti = UTType.heic.identifier
-            quality = 0.88
         case .tiff:
             uti = UTType.tiff.identifier
-            quality = nil
         default:
             throw ConversionError.unsupportedInput(output.lastPathComponent)
         }

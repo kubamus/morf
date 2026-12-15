@@ -267,7 +267,288 @@ final class ConversionTests: XCTestCase {
         }
     }
 
+    func testConversionPreferencesPersistenceAndClamping() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let raw = ConversionPreferences(
+            jpegQuality: 1.5,
+            webpQuality: 0.01,
+            heicQuality: 0.80,
+            compressQuality: 0.99,
+            customResizeMaxDimension: 4,
+            pdfDPI: 900,
+            stripMetadataOnConvert: true,
+            moveOriginalsToTrash: true,
+            revealConvertedFiles: true
+        )
+        let fileURL = dir.appendingPathComponent("conversion-preferences.json")
+        try raw.save(to: [fileURL])
+
+        let loaded = ConversionPreferences.load(from: fileURL)
+        XCTAssertEqual(loaded.jpegQuality, 1.0)
+        XCTAssertEqual(loaded.webpQuality, 0.1)
+        XCTAssertEqual(loaded.heicQuality, 0.80)
+        XCTAssertEqual(loaded.compressQuality, 0.95)
+        XCTAssertEqual(loaded.customResizeMaxDimension, 16)
+        XCTAssertEqual(loaded.pdfDPI, 600)
+        XCTAssertTrue(loaded.stripMetadataOnConvert)
+        XCTAssertTrue(loaded.moveOriginalsToTrash)
+        XCTAssertTrue(loaded.revealConvertedFiles)
+        XCTAssertEqual(loaded.quality(for: .jpeg), 1.0)
+        XCTAssertNil(loaded.quality(for: .png))
+    }
+
+    func testImageActionAndOptionsRequestsRoundTrip() throws {
+        let urls = [
+            URL(fileURLWithPath: "/tmp/folder with spaces/photo.jpg"),
+            URL(fileURLWithPath: "/tmp/second.png"),
+        ]
+        for action: ImageAction in [
+            .compress(quality: nil),
+            .compress(quality: 0.65),
+            .stripMetadata,
+            .resize(.scalePercent(50)),
+            .resize(.maxDimension(1920)),
+            .resize(.exact(width: 800, height: 600)),
+        ] {
+            let url = try XCTUnwrap(ImageActionRequest.url(for: urls, action: action))
+            let parsed = try XCTUnwrap(ImageActionRequest.parse(from: url))
+            XCTAssertEqual(parsed.action, action)
+            XCTAssertEqual(parsed.urls.map(\.path), urls.map(\.path))
+        }
+
+        for kind: ImageDialogKind in [.resize, .compress] {
+            let url = try XCTUnwrap(ImageDialogRequest.url(for: urls, kind: kind))
+            let parsed = try XCTUnwrap(ImageDialogRequest.parse(from: url))
+            XCTAssertEqual(parsed.kind, kind)
+            XCTAssertEqual(parsed.urls.map(\.path), urls.map(\.path))
+        }
+        XCTAssertNil(ImageDialogRequest.parse(from: URL(string: "morf://image-dialog?kind=bogus&path=/tmp/a.jpg")!))
+
+        for malformed in [
+            "morf://image-action?path=/tmp/a.jpg",
+            "morf://image-action?action=bogus&path=/tmp/a.jpg",
+            "morf://image-action?action=resize-percent:0&path=/tmp/a.jpg",
+            "morf://image-action?action=resize-max:5&path=/tmp/a.jpg",
+            "morf://image-action?action=resize-exact:10x10&path=/tmp/a.jpg",
+            "morf://image-action?action=compress&path=relative.jpg",
+        ] {
+            XCTAssertNil(ImageActionRequest.parse(from: URL(string: malformed)!), "Expected nil for \(malformed)")
+        }
+
+        let optionsURL = try XCTUnwrap(ConvertRequest.optionsURL(for: urls))
+        let parsedOptions = try XCTUnwrap(ConvertRequest.parseOptions(from: optionsURL))
+        XCTAssertNil(parsedOptions.format)
+        XCTAssertEqual(parsedOptions.urls.map(\.path), urls.map(\.path))
+
+        let optionsWithFormatURL = try XCTUnwrap(ConvertRequest.optionsURL(for: urls, format: .webp))
+        let parsedWithFormat = try XCTUnwrap(ConvertRequest.parseOptions(from: optionsWithFormatURL))
+        XCTAssertEqual(parsedWithFormat.format, .webp)
+        XCTAssertEqual(parsedWithFormat.urls.map(\.path), urls.map(\.path))
+
+        XCTAssertTrue(ConvertRequest.isSettingsRequest(try XCTUnwrap(ConvertRequest.settingsURL)))
+        XCTAssertFalse(ConvertRequest.isSettingsRequest(optionsURL))
+    }
+
+    func testImageActionMenuPlanAndResizeCalculations() throws {
+        let images = [URL(fileURLWithPath: "/tmp/a.jpg"), URL(fileURLWithPath: "/tmp/b.png")]
+        let defaultGroups = try XCTUnwrap(ImageActionMenuPlan.menuGroups(for: images, preferences: ConversionPreferences()))
+        XCTAssertEqual(defaultGroups.count, 2)
+        XCTAssertEqual(defaultGroups[0].map(\.action), [.compress(quality: nil), .stripMetadata])
+        XCTAssertEqual(defaultGroups[1].map(\.action), [
+            .resize(.scalePercent(50)),
+            .resize(.scalePercent(25)),
+            .resize(.maxDimension(1920)),
+            .resize(.maxDimension(1280)),
+            .resize(.maxDimension(800)),
+        ])
+
+        var customPrefs = ConversionPreferences()
+        customPrefs.customResizeMaxDimension = 2560
+        let customGroups = try XCTUnwrap(ImageActionMenuPlan.menuGroups(for: images, preferences: customPrefs))
+        XCTAssertEqual(customGroups[1].map(\.action), [
+            .resize(.scalePercent(50)),
+            .resize(.scalePercent(25)),
+            .resize(.maxDimension(2560)),
+            .resize(.maxDimension(1920)),
+            .resize(.maxDimension(1280)),
+            .resize(.maxDimension(800)),
+        ])
+
+        XCTAssertNil(ImageActionMenuPlan.menuGroups(for: [URL(fileURLWithPath: "/tmp/doc.pdf")]))
+
+        let half = ImageResizeMode.scalePercent(50).targetSize(forWidth: 200, height: 100)
+        XCTAssertEqual(half.width, 100)
+        XCTAssertEqual(half.height, 50)
+
+        let capped = ImageResizeMode.maxDimension(100).targetSize(forWidth: 400, height: 200)
+        XCTAssertEqual(capped.width, 100)
+        XCTAssertEqual(capped.height, 50)
+
+        let noUpscale = ImageResizeMode.maxDimension(1920).targetSize(forWidth: 400, height: 200)
+        XCTAssertEqual(noUpscale.width, 400)
+        XCTAssertEqual(noUpscale.height, 200)
+    }
+
+    func testImageResizeCompressAndStripMetadataEndToEnd() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let jpegURL = dir.appendingPathComponent("camera.jpg")
+        try writeSampleJPEGWithMetadata(to: jpegURL, width: 200, height: 100, orientation: 6)
+
+        // Oriented image info accounts for orientation 6 (200x100 -> 100x200).
+        let info = try XCTUnwrap(FileConverter.imageInfo(for: jpegURL))
+        XCTAssertEqual(info.width, 100)
+        XCTAssertEqual(info.height, 200)
+        XCTAssertGreaterThan(info.fileSizeBytes, 0)
+
+        let converter = FileConverter()
+
+        // Strip metadata: removes EXIF/GPS and bakes orientation 6 (200x100 -> 100x200).
+        let cleaned = try await converter.performImageAction(.stripMetadata, on: jpegURL)
+        XCTAssertEqual(cleaned.lastPathComponent, "camera (clean).jpg")
+        let cleanedSource = try XCTUnwrap(CGImageSourceCreateWithURL(cleaned as CFURL, nil))
+        let cleanedProps = CGImageSourceCopyPropertiesAtIndex(cleanedSource, 0, nil) as? [CFString: Any]
+        XCTAssertNil(cleanedProps?[kCGImagePropertyGPSDictionary])
+        let cleanedExif = cleanedProps?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        XCTAssertNil(cleanedExif?[kCGImagePropertyExifUserComment])
+        let cleanedImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(cleanedSource, 0, nil))
+        XCTAssertEqual(cleanedImage.width, 100)
+        XCTAssertEqual(cleanedImage.height, 200)
+
+        // Resize 50% (after orientation 6 -> 100x200 -> 50x100).
+        let resizedHalf = try await converter.performImageAction(.resize(.scalePercent(50)), on: jpegURL)
+        XCTAssertEqual(resizedHalf.lastPathComponent, "camera (50%).jpg")
+        let halfImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(
+            try XCTUnwrap(CGImageSourceCreateWithURL(resizedHalf as CFURL, nil)), 0, nil
+        ))
+        XCTAssertEqual(halfImage.width, 50)
+        XCTAssertEqual(halfImage.height, 100)
+
+        // Resize max dimension 100px (100x200 -> 50x100).
+        let resizedMax = try await converter.performImageAction(.resize(.maxDimension(100)), on: jpegURL)
+        XCTAssertEqual(resizedMax.lastPathComponent, "camera (100px).jpg")
+        let maxImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(
+            try XCTUnwrap(CGImageSourceCreateWithURL(resizedMax as CFURL, nil)), 0, nil
+        ))
+        XCTAssertEqual(maxImage.width, 50)
+        XCTAssertEqual(maxImage.height, 100)
+
+        // Compress JPEG at low quality shrinks file size compared to high-quality original.
+        let compressed = try await converter.performImageAction(.compress(quality: 0.25), on: jpegURL)
+        XCTAssertEqual(compressed.lastPathComponent, "camera (compressed).jpg")
+        let originalSize = try Data(contentsOf: jpegURL).count
+        let compressedSize = try Data(contentsOf: compressed).count
+        XCTAssertLessThan(compressedSize, originalSize)
+
+        // Compress PNG outputs JPEG with (compressed) suffix.
+        let pngURL = dir.appendingPathComponent("shot.png")
+        try writeSamplePNG(to: pngURL)
+        let compressedPNG = try await converter.performImageAction(.compress(quality: 0.7), on: pngURL)
+        XCTAssertEqual(compressedPNG.lastPathComponent, "shot (compressed).jpg")
+        XCTAssertGreaterThan(try Data(contentsOf: compressedPNG).count, 0)
+    }
+
+    func testConvertWithCustomPreferencesEndToEnd() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("card.pdf")
+        try writeSamplePDF(to: pdfURL, pageCount: 1)
+
+        let converter = FileConverter()
+        let lowDPIPrefs = ConversionPreferences(pdfDPI: 72)
+        let lowOutputs = try await converter.convertAll(
+            inputURL: pdfURL,
+            to: .png,
+            options: ConversionOptions(preferences: lowDPIPrefs)
+        )
+        let lowImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(
+            try XCTUnwrap(CGImageSourceCreateWithURL(try XCTUnwrap(lowOutputs.first) as CFURL, nil)), 0, nil
+        ))
+        XCTAssertEqual(lowImage.width, 100)
+        XCTAssertEqual(lowImage.height, 50)
+
+        let highDPIPrefs = ConversionPreferences(pdfDPI: 216)
+        let highOutputs = try await converter.convertAll(
+            inputURL: pdfURL,
+            to: .png,
+            options: ConversionOptions(preferences: highDPIPrefs)
+        )
+        let highImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(
+            try XCTUnwrap(CGImageSourceCreateWithURL(try XCTUnwrap(highOutputs.first) as CFURL, nil)), 0, nil
+        ))
+        XCTAssertEqual(highImage.width, 300)
+        XCTAssertEqual(highImage.height, 150)
+
+        // Convert JPEG with custom resize + strip metadata override.
+        let jpegURL = dir.appendingPathComponent("photo.jpg")
+        try writeSampleJPEGWithMetadata(to: jpegURL, width: 200, height: 100, orientation: 1)
+        let customConverted = try await converter.convert(
+            inputURL: jpegURL,
+            to: .jpeg,
+            skipIfAlreadyInFormat: true,
+            options: ConversionOptions(
+                preferences: ConversionPreferences(),
+                qualityOverride: 0.6,
+                resize: .maxDimension(80),
+                stripMetadataOverride: true
+            )
+        )
+        let customOutput = try XCTUnwrap(customConverted)
+        let outSource = try XCTUnwrap(CGImageSourceCreateWithURL(customOutput as CFURL, nil))
+        let outProps = CGImageSourceCopyPropertiesAtIndex(outSource, 0, nil) as? [CFString: Any]
+        XCTAssertNil(outProps?[kCGImagePropertyGPSDictionary])
+        let outImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(outSource, 0, nil))
+        XCTAssertEqual(outImage.width, 80)
+        XCTAssertEqual(outImage.height, 40)
+    }
+
     // MARK: - Helpers
+
+    private func writeSampleJPEGWithMetadata(
+        to url: URL,
+        width: Int,
+        height: Int,
+        orientation: Int
+    ) throws {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        for y in stride(from: 0, to: height, by: 8) {
+            for x in stride(from: 0, to: width, by: 8) {
+                let r = CGFloat((x * 13 + y * 7) % 255) / 255.0
+                let g = CGFloat((x * 5 + y * 19) % 255) / 255.0
+                let b = CGFloat((x * 23 + y * 3) % 255) / 255.0
+                context.setFillColor(CGColor(red: r, green: g, blue: b, alpha: 1))
+                context.fill(CGRect(x: x, y: y, width: 8, height: 8))
+            }
+        }
+        let image = try XCTUnwrap(context.makeImage())
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 1.0,
+            kCGImagePropertyOrientation: orientation,
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifUserComment: "Secret camera comment",
+            ],
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 37.3318,
+                kCGImagePropertyGPSLatitudeRef: "N",
+                kCGImagePropertyGPSLongitude: 122.0312,
+                kCGImagePropertyGPSLongitudeRef: "W",
+            ],
+        ]
+        CGImageDestinationAddImage(dest, image, properties as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+    }
 
     private func writeSamplePNG(to url: URL) throws {
         let colorSpace = CGColorSpaceCreateDeviceRGB()

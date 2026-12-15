@@ -230,6 +230,7 @@ enum BuiltInContextMenuAction: String, Codable, CaseIterable, Sendable {
     case copyPath
     case newFile
     case convertTo
+    case imageTools
 
     var title: String {
         switch self {
@@ -237,6 +238,7 @@ enum BuiltInContextMenuAction: String, Codable, CaseIterable, Sendable {
         case .copyPath: return "Copy Path"
         case .newFile: return "New File"
         case .convertTo: return "Convert to"
+        case .imageTools: return "Image Tools"
         }
     }
 
@@ -246,6 +248,7 @@ enum BuiltInContextMenuAction: String, Codable, CaseIterable, Sendable {
         case .copyPath: return "Copy POSIX paths of selected files or folders"
         case .newFile: return "Create new files from the New File tab"
         case .convertTo: return "Convert images, PDFs, media, and documents"
+        case .imageTools: return "Resize, compress, and strip metadata from images"
         }
     }
 
@@ -255,6 +258,7 @@ enum BuiltInContextMenuAction: String, Codable, CaseIterable, Sendable {
         case .copyPath: return "doc.on.clipboard"
         case .newFile: return "doc.badge.plus"
         case .convertTo: return "arrow.triangle.2.circlepath"
+        case .imageTools: return "photo.badge.checkmark"
         }
     }
 }

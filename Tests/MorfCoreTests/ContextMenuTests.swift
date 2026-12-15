@@ -98,6 +98,7 @@ final class ContextMenuTests: XCTestCase {
                 ContextMenuActionEntry(kind: .custom(custom.id), isEnabled: true),
                 ContextMenuActionEntry(kind: .builtIn(.openIn), isEnabled: true),
                 ContextMenuActionEntry(kind: .builtIn(.convertTo), isEnabled: false),
+                ContextMenuActionEntry(kind: .builtIn(.imageTools), isEnabled: true),
                 ContextMenuActionEntry(kind: .builtIn(.newFile), isEnabled: true),
             ],
             customActions: [custom]

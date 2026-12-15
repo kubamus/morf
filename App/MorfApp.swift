@@ -14,12 +14,20 @@ struct MorfApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static weak var shared: AppDelegate?
     private var settingsWindow: NSWindow?
 
+    override init() {
+        super.init()
+        Self.shared = self
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.shared = self
         OpenTargetStore.syncToExtensionContainer()
         NewFileConfiguration.syncToExtensionContainer()
         ContextMenuConfiguration.syncToExtensionContainer()
+        ConversionPreferences.syncToExtensionContainer()
 
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "hasLaunched") {
@@ -29,6 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         AppModel.shared.updateLoginRegistrationForCurrentLocation()
         AppModel.shared.syncCutPasteController()
+        KeepAwakeController.shared.start()
+        MenuBarController.shared.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MenuBarController.shared.stop()
+        KeepAwakeController.shared.stop()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -37,6 +52,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 open(openRequest.urls, targetID: openRequest.targetID)
             } else if let conversion = ConvertRequest.parse(from: url) {
                 ConversionCoordinator.shared.convert(conversion.urls, to: conversion.format)
+            } else if let optionsPayload = ConvertRequest.parseOptions(from: url) {
+                ConversionCoordinator.shared.presentCustomConvertDialog(
+                    for: optionsPayload.urls,
+                    preferredFormat: optionsPayload.format
+                )
+            } else if ConvertRequest.isSettingsRequest(url) {
+                AppModel.shared.selectedTab = .convert
+                showSettings()
+            } else if let imageDialog = ImageDialogRequest.parse(from: url) {
+                ConversionCoordinator.shared.presentImageDialog(imageDialog.kind, for: imageDialog.urls)
+            } else if let imageAction = ImageActionRequest.parse(from: url) {
+                ConversionCoordinator.shared.performImageAction(imageAction.action, on: imageAction.urls)
             } else if let newFile = NewFileRequest.parse(from: url) {
                 createNewFile(typeID: newFile.typeID, targetURL: newFile.targetURL)
             } else if NewFileRequest.isSettingsRequest(url) {
@@ -46,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 copyPathsToPasteboard(copyPaths)
             } else if let customAction = CustomActionRequest.parse(from: url) {
                 runCustomAction(id: customAction.actionID, urls: customAction.urls)
+            } else if let keepAwake = KeepAwakeRequest.parse(from: url) {
+                KeepAwakeController.shared.handleRequest(keepAwake)
             }
         }
     }
@@ -55,7 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    func showSettings() {
+    func showSettings(tab: AppModel.SettingsTab? = nil) {
+        if let tab {
+            AppModel.shared.selectedTab = tab
+        }
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
             window.title = "morf"
@@ -64,8 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.center()
             settingsWindow = window
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        settingsWindow?.orderFrontRegardless()
     }
 
     func open(_ urls: [URL], targetID: UUID?) {
