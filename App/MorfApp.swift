@@ -9,6 +9,9 @@ struct MorfApp: App {
         Settings {
             SettingsView()
         }
+        .commands {
+            CommandGroup(replacing: .appTermination) {}
+        }
     }
 }
 
@@ -39,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.syncCutPasteController()
         KeepAwakeController.shared.start()
         MenuBarController.shared.start()
+        disableCommandQ()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -99,6 +103,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
         settingsWindow?.orderFrontRegardless()
+        disableCommandQ()
+    }
+
+    private func disableCommandQ() {
+        guard let mainMenu = NSApplication.shared.mainMenu else { return }
+        stripQuitKeyEquivalent(in: mainMenu)
+    }
+
+    private func stripQuitKeyEquivalent(in menu: NSMenu) {
+        for item in menu.items {
+            if item.action == #selector(NSApplication.terminate(_:))
+                || (item.keyEquivalent.lowercased() == "q" && item.keyEquivalentModifierMask.contains(.command))
+            {
+                item.keyEquivalent = ""
+                item.keyEquivalentModifierMask = []
+            }
+            if let submenu = item.submenu {
+                stripQuitKeyEquivalent(in: submenu)
+            }
+        }
     }
 
     func open(_ urls: [URL], targetID: UUID?) {
