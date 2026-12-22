@@ -71,6 +71,7 @@ final class KeepAwakeController: ObservableObject {
         refreshTimer?.invalidate()
         refreshTimer = nil
         releaseAssertion()
+        LidSleepController.shared.stop()
 
         if let source = powerRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
@@ -160,6 +161,7 @@ final class KeepAwakeController: ObservableObject {
         )
         decision = nextDecision
         applyAssertion(for: nextDecision)
+        LidSleepController.shared.update(desired: config.keepRunningWithLidClosed && nextDecision.isActive)
         syncTimer()
         MenuBarController.shared.refresh()
     }
@@ -322,13 +324,15 @@ final class KeepAwakeController: ObservableObject {
     }
 
     private static func currentProcessNames() -> Set<String> {
-        let countBytes = proc_listallpids(nil, 0)
-        guard countBytes > 0 else { return [] }
-        let capacity = Int(countBytes) / MemoryLayout<pid_t>.size + 32
+        // proc_listallpids takes a buffer size in bytes but returns a number of PIDs.
+        let expectedCount = proc_listallpids(nil, 0)
+        guard expectedCount > 0 else { return [] }
+        // Headroom for processes started between the two calls.
+        let capacity = Int(expectedCount) + 256
         var pids = [pid_t](repeating: 0, count: capacity)
-        let filledBytes = proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.size))
-        guard filledBytes > 0 else { return [] }
-        let count = Int(filledBytes) / MemoryLayout<pid_t>.size
+        let filledCount = proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.size))
+        guard filledCount > 0 else { return [] }
+        let count = min(Int(filledCount), capacity)
 
         var names = Set<String>()
         var buffer = [CChar](repeating: 0, count: 256)

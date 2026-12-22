@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct KeepAwakeSettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var controller = KeepAwakeController.shared
+    @ObservedObject private var lidSleep = LidSleepController.shared
     @State private var editingTrigger: KeepAwakeTrigger?
     @State private var customMinutes: Int = 45
     @State private var showCustomTimer = false
@@ -101,6 +102,8 @@ struct KeepAwakeSettingsView: View {
                         set: { value in updateConfig { $0.deactivateOnBattery = value } }
                     )
                 )
+
+                lidSleepSetting
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -118,6 +121,64 @@ struct KeepAwakeSettingsView: View {
                         cfg.triggers.append(saved)
                     }
                 }
+            }
+        }
+    }
+
+    private var lidSleepSetting: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(
+                "Keep running with lid closed",
+                isOn: Binding(
+                    get: { config.keepRunningWithLidClosed },
+                    set: { setKeepRunningWithLidClosed($0) }
+                )
+            )
+            .disabled(lidSleep.isAuthorizing)
+
+            Text("Applies whenever Keep Awake is active. The Mac can get hot, so don’t put it in a bag. Needs one-time administrator approval.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if lidSleep.hasPermission == false, config.keepRunningWithLidClosed || lidSleep.commandError != nil {
+                HStack {
+                    Text("Administrator permission is missing.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Authorize…") {
+                        Task { _ = await lidSleep.authorize() }
+                    }
+                    .controlSize(.small)
+                    .disabled(lidSleep.isAuthorizing)
+                }
+            }
+
+            ForEach([lidSleep.authorizationError, lidSleep.commandError].compactMap { $0 }, id: \.self) { message in
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .task {
+            if config.keepRunningWithLidClosed {
+                await lidSleep.refreshPermission()
+            }
+        }
+    }
+
+    private func setKeepRunningWithLidClosed(_ enabled: Bool) {
+        guard enabled else {
+            lidSleep.clearAuthorizationError()
+            updateConfig { $0.keepRunningWithLidClosed = false }
+            return
+        }
+        Task {
+            if await lidSleep.authorize() {
+                updateConfig { $0.keepRunningWithLidClosed = true }
             }
         }
     }

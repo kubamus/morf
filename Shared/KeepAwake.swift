@@ -133,6 +133,7 @@ struct KeepAwakeConfiguration: Codable, Equatable, Sendable {
     var lowBatteryThreshold: Int
     var deactivateOnBattery: Bool
     var showMenuBarIconWhenActive: Bool
+    var keepRunningWithLidClosed: Bool
     var triggers: [KeepAwakeTrigger]
 
     init(
@@ -141,6 +142,7 @@ struct KeepAwakeConfiguration: Codable, Equatable, Sendable {
         lowBatteryThreshold: Int = 20,
         deactivateOnBattery: Bool = false,
         showMenuBarIconWhenActive: Bool = true,
+        keepRunningWithLidClosed: Bool = false,
         triggers: [KeepAwakeTrigger] = []
     ) {
         self.defaultSleepMode = defaultSleepMode
@@ -148,7 +150,22 @@ struct KeepAwakeConfiguration: Codable, Equatable, Sendable {
         self.lowBatteryThreshold = lowBatteryThreshold
         self.deactivateOnBattery = deactivateOnBattery
         self.showMenuBarIconWhenActive = showMenuBarIconWhenActive
+        self.keepRunningWithLidClosed = keepRunningWithLidClosed
         self.triggers = triggers
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            defaultSleepMode: try container.decode(KeepAwakeSleepMode.self, forKey: .defaultSleepMode),
+            deactivateOnLowBattery: try container.decode(Bool.self, forKey: .deactivateOnLowBattery),
+            lowBatteryThreshold: try container.decode(Int.self, forKey: .lowBatteryThreshold),
+            deactivateOnBattery: try container.decode(Bool.self, forKey: .deactivateOnBattery),
+            showMenuBarIconWhenActive: try container.decode(Bool.self, forKey: .showMenuBarIconWhenActive),
+            // Added later: files saved by older versions lack this key.
+            keepRunningWithLidClosed: try container.decodeIfPresent(Bool.self, forKey: .keepRunningWithLidClosed) ?? false,
+            triggers: try container.decode([KeepAwakeTrigger].self, forKey: .triggers)
+        )
     }
 
     func normalized() -> KeepAwakeConfiguration {

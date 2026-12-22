@@ -13,6 +13,7 @@ A small SwiftUI background app with a native Finder Sync extension. Requires **m
   - **Videos** (`mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `flv`, `wmv`, `ts`, `mts`, `mpg`, `3gp`, `ogv`) → MP4 (H.264), MOV, WebM, MKV, GIF, plus audio extraction to MP3, M4A, WAV
   - **Audio** (`mp3`, `m4a`, `wav`, `flac`, `aac`, `ogg`, `opus`, `aiff`, `wma`, `caf`, `alac`) → MP3, M4A (AAC), WAV, FLAC, OGG, AIFF
   - **Documents** (`docx`, `doc`, `rtf`, `odt`, `html`, `txt`, `webarchive`) → DOCX, RTF, HTML, Plain Text (TXT), ODT
+- **Keep running with lid closed** (off by default): While Keep Awake is active, closing the lid doesn't put the Mac to sleep. The Mac can get hot, so don't put it in a bag. See [Lid-closed permission](#lid-closed-permission).
 - Starts at login by default after the first launch. No Dock or menu bar icon, polling, network requests, or background shell processes.
 
 Images, documents, and native macOS media formats convert immediately using built-in macOS frameworks (`ImageIO`, `AVFoundation`, `afconvert`, `textutil`). If `ffmpeg` is installed (e.g. `brew install ffmpeg`), morf automatically uses it for full video, audio, animated GIF, and WebP conversion support.
@@ -43,6 +44,19 @@ Output: `build/Build/Products/Release/morf.app`. The script uses the first avail
 
 You can also open `morf.xcodeproj`, select your signing team for both targets, and run the **morf** scheme.
 
+## Lid-closed permission
+
+macOS only lets root turn off lid-close sleep. When you first turn on **Awake → Keep running with lid closed**, morf asks for administrator approval once and installs `/etc/sudoers.d/morf-lid-sleep`. That rule lets your user account run exactly two commands without a password: `pmset -a disablesleep 1` and `pmset -a disablesleep 0`.
+
+morf disables sleep only while Keep Awake is active and restores it when Keep Awake ends or pauses (including the low-battery pause) and when morf quits. If morf crashes, it restores sleep at its next launch. If you disabled sleep yourself, morf leaves your setting alone.
+
+To restore normal sleep by hand and remove the permission, quit morf and run:
+
+```sh
+sudo pmset -a disablesleep 0
+sudo rm /etc/sudoers.d/morf-lid-sleep
+```
+
 ## Verification
 
 ```sh
@@ -57,6 +71,6 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 
 ## Uninstall
 
-Turn off **Launch at login** in the app, disable its Finder extension in System Settings, click **Quit morf** in settings, and remove `~/Applications/morf.app`.
+Turn off **Launch at login** in the app, disable its Finder extension in System Settings, click **Quit morf** in settings, and remove `~/Applications/morf.app`. If you used **Keep running with lid closed**, also run the commands in [Lid-closed permission](#lid-closed-permission).
 
 The app retains its original bundle identifiers so existing Finder extension approval and preferences survive the rename. Login registration is refreshed after an app path change when launch at login is enabled.
